@@ -1,12 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use std::{fs, iter, thread};
 
 use crate::rules::{Installed, junk};
 
 const PROGRESS_STEP: usize = 100;
+const RECENT: Duration = Duration::from_secs(7 * 86_400);
+const RECENT_WARNING: &str = "project changed in the last 7 days";
+const RECYCLED_WARNING: &str = "already deleted: empty the Recycle Bin";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Group {
@@ -117,9 +120,19 @@ fn walk(root: &Path, caches: &[Folder], events: &Sender<Event>, jobs: Sender<Job
 }
 
 fn measure(Job { folder, project }: Job) -> Folder {
+    let modified = project.as_deref().and_then(last_change);
+    let recycled = folder
+        .path
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case("$Recycle.Bin"));
+    let recent = modified.is_some_and(|time| time.elapsed().map_or(true, |age| age < RECENT));
     Folder {
         size: size(&folder.path),
-        modified: project.as_deref().and_then(last_change),
+        modified,
+        warning: recycled
+            .then_some(RECYCLED_WARNING)
+            .or(folder.warning)
+            .or(recent.then_some(RECENT_WARNING)),
         ..folder
     }
 }
@@ -191,9 +204,19 @@ pub mod tests {
         files.iter().for_each(|file| {
             let path = root.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, "1234").unwrap();
+            fs::write(&path, "1234").unwrap();
+            touch(&path, 40);
         });
         root
+    }
+
+    pub fn touch(file: &Path, days_ago: u64) {
+        let time = SystemTime::now() - Duration::from_secs(days_ago * 86_400);
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .and_then(|file| file.set_modified(time))
+            .unwrap();
     }
 
     fn find(root: &Path, caches: Vec<Folder>) -> Vec<Folder> {

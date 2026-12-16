@@ -15,17 +15,26 @@ const LOCAL: [(Group, &str); 9] = [
     (Group::Php, "Composer"),
 ];
 
-const PROFILE: [(Group, &str); 6] = [
+const PROFILE: [(Group, &str); 5] = [
     (Group::Node, r".bun\install\cache"),
     (Group::Rust, r".cargo\registry"),
-    (Group::Rust, r".cargo\git"),
     (Group::Go, r"go\pkg\mod"),
     (Group::Java, r".gradle\caches"),
     (Group::DotNet, r".nuget\packages"),
 ];
 
-const MAVEN: &str = r".m2\repository";
-const MAVEN_WARNING: &str = "may hold builds that cannot be downloaded";
+const UNSURE: [(Group, &str, &str); 2] = [
+    (
+        Group::Rust,
+        r".cargo\git",
+        "may hold code that is gone from its server",
+    ),
+    (
+        Group::Java,
+        r".m2\repository",
+        "may hold builds that cannot be downloaded",
+    ),
+];
 
 pub fn installed() -> Vec<Folder> {
     let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
@@ -41,14 +50,16 @@ pub fn installed() -> Vec<Folder> {
             .iter()
             .map(|(group, path)| Folder::new(base.join(path), *group))
     });
-    let maven = profile.iter().map(|base| Folder {
-        warning: Some(MAVEN_WARNING),
-        ..Folder::new(base.join(MAVEN), Group::Java)
+    let unsure = profile.iter().flat_map(|base| {
+        UNSURE.iter().map(|(group, path, warning)| Folder {
+            warning: Some(warning),
+            ..Folder::new(base.join(path), *group)
+        })
     });
 
     local
         .chain(user)
-        .chain(maven)
+        .chain(unsure)
         .filter(|cache| cache.path.is_dir())
         .collect()
 }

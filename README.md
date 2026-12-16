@@ -28,9 +28,13 @@ Each row shows the size and the number of days since the project around the fold
 Installed software is left out of the scan: `Windows`, `Program Files`, `ProgramData`, the public
 profile and the tools and SDKs found on your `PATH`. Flutter and Android SDKs are recognised even when they are not on it.
 
-Folders that may not be restorable (a `node_modules` with no lock file can belong to an
-installed program, a `venv` with no requirements file cannot be rebuilt), are marked with `!` and
-are never checked in bulk.
+Checking everything at once (`a`, `g`, `o`) only picks folders that are safe to delete. The rest are
+marked with `!`, explain why under the cursor and have to be checked one by one:
+
+- a `node_modules` with no lock file, or a `venv` with no requirements file;
+- a project changed in the last 7 days;
+- `.cargo\git` and the Maven repository, which may hold things that can no longer be downloaded;
+- anything already in the Recycle Bin.
 
 ## Planned
 

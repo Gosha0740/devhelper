@@ -216,6 +216,10 @@ fn summary(cleanup: &Cleanup) -> String {
     let count = cleanup.checked().count();
     let checked = human_size(cleanup.checked().map(|folder| folder.size).sum());
     let total = human_size(cleanup.rows.iter().map(|row| row.folder.size).sum());
+    let marked = cleanup
+        .checked()
+        .filter(|folder| folder.warning.is_some())
+        .count();
     let warning = cleanup
         .rows
         .get(cleanup.item)
@@ -227,6 +231,9 @@ fn summary(cleanup: &Cleanup) -> String {
             cleanup.rows.len()
         ),
         State::Deleting(_) => "Deleting...".into(),
+        State::Confirming if marked > 0 => {
+            format!("Delete {count} ({checked}), {marked} marked ! forever? y/n")
+        }
         State::Confirming => format!("Delete {count} folders ({checked}) forever? y/n"),
         State::Listed if count > 0 => format!("Checked: {count}, {checked}"),
         State::Listed if warning.is_some() => format!("! {}", warning.unwrap_or_default()),

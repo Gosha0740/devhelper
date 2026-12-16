@@ -201,10 +201,8 @@ fn in_background<T: Send + 'static>(task: impl FnOnce() -> T + Send + 'static) -
 
 #[cfg(test)]
 mod tests {
-    use std::time::SystemTime;
-
     use super::*;
-    use crate::scan::tests::sample;
+    use crate::scan::tests::{sample, touch};
 
     fn wait(cleanup: &mut Cleanup) {
         while !matches!(cleanup.state, State::Listed) {
@@ -239,20 +237,25 @@ mod tests {
     #[test]
     fn selects_only_old_projects() {
         let root = sample("old");
-        let month_ago = SystemTime::now() - Duration::from_secs(40 * 86_400);
-        ["web/package-lock.json", "web/target/keep.txt"]
-            .iter()
-            .for_each(|file| {
-                fs::File::options()
-                    .write(true)
-                    .open(root.join(file))
-                    .and_then(|file| file.set_modified(month_ago))
-                    .unwrap();
-            });
+        touch(&root.join("tool").join("Cargo.toml"), 10);
         let mut cleanup = Cleanup::new(root.clone(), Vec::new());
         wait(&mut cleanup);
 
         cleanup.on_key(Key::Char('o'));
+        let checked: Vec<&Folder> = cleanup.checked().collect();
+        assert_eq!(checked.len(), 1);
+        assert_eq!(checked[0].path, root.join("web").join("node_modules"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn never_checks_fresh_projects_in_bulk() {
+        let root = sample("fresh");
+        touch(&root.join("tool").join("Cargo.toml"), 1);
+        let mut cleanup = Cleanup::new(root.clone(), Vec::new());
+        wait(&mut cleanup);
+
+        cleanup.on_key(Key::Char('a'));
         let checked: Vec<&Folder> = cleanup.checked().collect();
         assert_eq!(checked.len(), 1);
         assert_eq!(checked[0].path, root.join("web").join("node_modules"));
