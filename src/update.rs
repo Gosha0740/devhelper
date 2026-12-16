@@ -1,8 +1,9 @@
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::{env, fs, io, thread};
+
+use crate::win;
 
 const REPO: &str = "https://github.com/Gosha0740/devhelper";
 const ASSET: &str = "devhelper.exe";
@@ -54,7 +55,7 @@ fn install(tag: &str, exe: &Path, new: &Path, old: &Path) -> io::Result<()> {
         new.as_os_str(),
         format!("{base}/{ASSET}").as_ref(),
     ])?;
-    if sha256(&fs::read(new)?)? != expected {
+    if win::sha256(&fs::read(new)?)? != expected {
         return Err(io::Error::other("контрольная сумма не совпала"));
     }
 
@@ -104,40 +105,6 @@ fn find_hash(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-#[link(name = "bcrypt")]
-unsafe extern "system" {
-    fn BCryptHash(
-        algorithm: *mut c_void,
-        secret: *const u8,
-        secret_len: u32,
-        input: *const u8,
-        input_len: u32,
-        output: *mut u8,
-        output_len: u32,
-    ) -> i32;
-}
-
-fn sha256(data: &[u8]) -> io::Result<String> {
-    let algorithm = 0x41 as *mut c_void;
-    let length = u32::try_from(data.len()).map_err(io::Error::other)?;
-    let mut hash = [0u8; 32];
-    let status = unsafe {
-        BCryptHash(
-            algorithm,
-            std::ptr::null(),
-            0,
-            data.as_ptr(),
-            length,
-            hash.as_mut_ptr(),
-            32,
-        )
-    };
-    if status != 0 {
-        return Err(io::Error::other(format!("BCryptHash: {status:#x}")));
-    }
-    Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,7 +120,7 @@ mod tests {
 
     #[test]
     fn hashes_and_reads_sums() {
-        let hash = sha256(b"abc").unwrap();
+        let hash = win::sha256(b"abc").unwrap();
         assert_eq!(
             hash,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

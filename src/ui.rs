@@ -58,6 +58,16 @@ impl Canvas {
         self.text(x + 2, y, &format!(" {title} "), style);
     }
 
+    pub fn row(&mut self, x: usize, y: usize, width: usize, label: &str, selected: bool) {
+        let style = if selected {
+            Style::Selected
+        } else {
+            Style::Normal
+        };
+        let inner = width.saturating_sub(2);
+        self.text(x, y, &format!(" {label:<inner$.inner$} "), style);
+    }
+
     pub fn to_ansi(&self) -> String {
         let mut out = String::new();
         for (y, row) in self.cells.chunks(self.width.max(1)).enumerate() {
@@ -85,86 +95,67 @@ pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         canvas.text(0, 0, "Окно слишком маленькое", Style::Accent);
         canvas.text(0, 1, "q — выход", Style::Dim);
-        return canvas;
+    } else {
+        draw_title(&mut canvas, app);
+        draw_menu(&mut canvas, app);
+        draw_panel(&mut canvas, app);
+        draw_hint(&mut canvas, app);
     }
+    canvas
+}
 
+fn draw_title(canvas: &mut Canvas, app: &App) {
     let title = format!("devhelper v{VERSION}");
     canvas.text(1, 0, &title, Style::Accent);
     canvas.text(title.len() + 4, 0, &app.status, Style::Dim);
+}
 
-    let body = height - 2;
-    let border = |focus| {
-        if app.focus == focus {
-            Style::Accent
-        } else {
-            Style::Dim
-        }
-    };
+fn draw_menu(canvas: &mut Canvas, app: &App) {
+    let height = canvas.height - 2;
+    let border = border_style(app, Focus::Menu);
+    canvas.frame(0, 1, MENU_WIDTH, height, "Меню", border);
 
-    canvas.frame(0, 1, MENU_WIDTH, body, "Меню", border(Focus::Menu));
     for (i, section) in SECTIONS.iter().enumerate() {
-        row(
-            &mut canvas,
-            1,
-            2 + i,
-            MENU_WIDTH - 2,
-            section.title,
-            i == app.section,
-        );
+        let selected = i == app.section;
+        canvas.row(1, 2 + i, MENU_WIDTH - 2, section.title, selected);
     }
+}
 
+fn draw_panel(canvas: &mut Canvas, app: &App) {
     let section = &SECTIONS[app.section];
-    let panel_width = width - MENU_WIDTH;
-    canvas.frame(
-        MENU_WIDTH,
-        1,
-        panel_width,
-        body,
-        section.title,
-        border(Focus::Panel),
-    );
+    let width = canvas.width - MENU_WIDTH;
+    let height = canvas.height - 2;
+    let border = border_style(app, Focus::Panel);
+    canvas.frame(MENU_WIDTH, 1, width, height, section.title, border);
 
-    let visible = body - 2;
+    let visible = height - 2;
     let first = (app.item + 1).saturating_sub(visible);
-    for (line, (i, item)) in section
-        .items
-        .iter()
-        .enumerate()
-        .skip(first)
-        .take(visible)
-        .enumerate()
-    {
+    let items = section.items.iter().enumerate().skip(first).take(visible);
+
+    for (line, (i, item)) in items.enumerate() {
         let mark = if app.checked[app.section][i] {
-            "[x]"
+            "x"
         } else {
-            "[ ]"
+            " "
         };
         let selected = app.focus == Focus::Panel && i == app.item;
-        let label = format!("{mark} {item}");
-        row(
-            &mut canvas,
-            MENU_WIDTH + 1,
-            2 + line,
-            panel_width - 2,
-            &label,
-            selected,
-        );
+        let label = format!("[{mark}] {item}");
+        canvas.row(MENU_WIDTH + 1, 2 + line, width - 2, &label, selected);
     }
+}
 
+fn draw_hint(canvas: &mut Canvas, app: &App) {
     let hint = match app.focus {
         Focus::Menu => "↑↓ выбор   Enter/→/Tab открыть   q выход",
         Focus::Panel => "↑↓ выбор   Enter/пробел отметить   Esc/←/Tab назад   q выход",
     };
-    canvas.text(1, height - 1, hint, Style::Dim);
-    canvas
+    canvas.text(1, canvas.height - 1, hint, Style::Dim);
 }
 
-fn row(canvas: &mut Canvas, x: usize, y: usize, width: usize, label: &str, selected: bool) {
-    let style = if selected {
-        Style::Selected
+fn border_style(app: &App, focus: Focus) -> Style {
+    if app.focus == focus {
+        Style::Accent
     } else {
-        Style::Normal
-    };
-    let inner = width.saturating_sub(2);
-    canvas.text(x, y, &format!(" {label:<inner$.inner$} "), style);
+        Style::Dim
+    }
 }
