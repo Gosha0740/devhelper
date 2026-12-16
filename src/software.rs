@@ -2,6 +2,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::{env, thread};
 
 use crate::catalog::{CATALOG, Detect};
@@ -9,6 +10,7 @@ use crate::term::Key;
 use crate::win;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const LOOKUPS_AT_ONCE: usize = 6;
 const EXTENSIONS: [&str; 3] = ["exe", "cmd", "bat"];
 const UNINSTALL_KEYS: [&str; 3] = [
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -23,17 +25,26 @@ pub enum Status {
     Missing,
 }
 
+pub enum Report {
+    Status(usize, Status),
+    Latest(usize, Option<String>),
+}
+
 pub struct Software {
     pub statuses: Vec<Status>,
+    pub latest: Vec<Option<String>>,
+    pub lookups: usize,
     pub item: usize,
     pub show_missing: bool,
-    results: Option<Receiver<(usize, Status)>>,
+    results: Option<Receiver<Report>>,
 }
 
 impl Software {
     pub fn new() -> Self {
         Software {
             statuses: vec![Status::Checking; CATALOG.len()],
+            latest: vec![None; CATALOG.len()],
+            lookups: 0,
             item: 0,
             show_missing: false,
             results: None,
@@ -54,13 +65,31 @@ impl Software {
         let (sender, receiver) = mpsc::channel();
         self.statuses.fill(Status::Checking);
         self.results = Some(receiver);
+        self.latest.fill(None);
+        self.lookups = CATALOG.iter().filter(|tool| tool.package.is_some()).count();
         ask_commands(&sender);
+        look_up_latest(&sender);
         thread::spawn(move || find_apps(&sender));
     }
 
     pub fn tick(&mut self) {
         let results = self.results.iter().flat_map(Receiver::try_iter);
-        results.for_each(|(index, status)| self.statuses[index] = status);
+        results.for_each(|report| match report {
+            Report::Status(index, status) => self.statuses[index] = status,
+            Report::Latest(index, version) => {
+                self.latest[index] = version;
+                self.lookups = self.lookups.saturating_sub(1);
+            }
+        });
+    }
+
+    pub fn update_of(&self, index: usize) -> Option<&str> {
+        let Status::Installed(installed) = &self.statuses[index] else {
+            return None;
+        };
+        self.latest[index]
+            .as_deref()
+            .filter(|latest| is_newer(latest, installed))
     }
 
     pub fn on_key(&mut self, key: Key) {
@@ -100,19 +129,19 @@ impl Software {
     }
 }
 
-fn ask_commands(sender: &Sender<(usize, Status)>) {
+fn ask_commands(sender: &Sender<Report>) {
     CATALOG.iter().enumerate().for_each(|(index, tool)| {
         if let Detect::Command(command, arg) = tool.detect {
             let sender = sender.clone();
             thread::spawn(move || {
                 let status = version_of(command, arg).map_or(Status::Missing, Status::Installed);
-                let _ = sender.send((index, status));
+                let _ = sender.send(Report::Status(index, status));
             });
         }
     });
 }
 
-fn find_apps(sender: &Sender<(usize, Status)>) {
+fn find_apps(sender: &Sender<Report>) {
     let apps: Vec<(String, String)> = UNINSTALL_KEYS
         .iter()
         .flat_map(|key| installed_apps(key))
@@ -123,9 +152,56 @@ fn find_apps(sender: &Sender<(usize, Status)>) {
             let status = found.map_or(Status::Missing, |(_, version)| {
                 Status::Installed(version.clone())
             });
-            let _ = sender.send((index, status));
+            let _ = sender.send(Report::Status(index, status));
         }
     });
+}
+
+fn look_up_latest(sender: &Sender<Report>) {
+    let packages = CATALOG
+        .iter()
+        .enumerate()
+        .filter_map(|(index, tool)| Some((index, tool.package?)));
+    let queue = Arc::new(Mutex::new(packages.collect::<Vec<_>>().into_iter()));
+    (0..LOOKUPS_AT_ONCE).for_each(|_| {
+        let (queue, sender) = (queue.clone(), sender.clone());
+        thread::spawn(move || {
+            let next = || queue.lock().ok()?.next();
+            std::iter::from_fn(next)
+                .map(|(index, package)| Report::Latest(index, latest_version(package)))
+                .try_for_each(|report| sender.send(report))
+        });
+    });
+}
+
+fn latest_version(package: &str) -> Option<String> {
+    let output = Command::new(locate("winget")?)
+        .args(["show", "--versions", "--exact", "--id", package])
+        .args(["--source", "winget", "--disable-interactivity"])
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    first_row(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn first_row(table: &str) -> Option<String> {
+    let mut lines = table.lines().map(str::trim);
+    lines.find(|line| line.starts_with("---"))?;
+    lines.next().filter(|row| !row.is_empty()).map(String::from)
+}
+
+fn is_newer(latest: &str, installed: &str) -> bool {
+    let numbers = |version: &str| -> Vec<u64> {
+        version
+            .split('.')
+            .map_while(|part| part.parse().ok())
+            .collect()
+    };
+    let (latest, installed) = (numbers(latest), numbers(installed));
+    let shared = latest.len().min(installed.len()).min(3);
+    latest[..shared] > installed[..shared]
 }
 
 fn locate(command: &str) -> Option<PathBuf> {
@@ -225,6 +301,17 @@ mod tests {
         let apps = parse_apps(listing);
         assert_eq!(apps[0], ("Postman 11".into(), "11.1".into()));
         assert_eq!(apps[1], ("PuTTY".into(), String::new()));
+    }
+
+    #[test]
+    fn compares_with_the_latest() {
+        let table = "Found Git [Git.Git]\r\nVersion\r\n-------\r\n2.57.0\r\n2.56.1\r\n";
+        assert_eq!(first_row(table), Some("2.57.0".into()));
+        assert!(is_newer("2.57.0", "2.56.1"));
+        assert!(is_newer("1.10.0", "1.9.9"));
+        assert!(!is_newer("2.56.1.2", "2.56.1"));
+        assert!(!is_newer("9.1", "9.2"));
+        assert!(!is_newer("unknown", "1.0"));
     }
 
     #[test]

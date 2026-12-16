@@ -95,6 +95,8 @@ const MIN_HEIGHT: usize = 10;
 const MENU_WIDTH: usize = 22;
 const MARKS: [&str; 2] = ["[ ]", "[✓]"];
 const WARNING_COLUMN: usize = 21;
+const OFFER_NAME: usize = 28;
+const OFFER_VERSION: usize = 14;
 
 pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
     let mut canvas = Canvas::new(width, height);
@@ -293,10 +295,16 @@ fn draw_software(canvas: &mut Canvas, app: &App) {
         .iter()
         .filter(|status| matches!(status, Status::Installed(_)))
         .count();
-    let summary = match software.checking() {
+    let updates = (0..CATALOG.len())
+        .filter(|&index| software.update_of(index).is_some())
+        .count();
+    let summary = match software.checking() + software.lookups {
         _ if !software.is_started() => "Press Enter to check".into(),
-        0 => format!("Installed: {installed} of {}", CATALOG.len()),
-        left => format!("Checking... installed {installed}, {left} left"),
+        0 => format!(
+            "Installed: {installed} of {}, updates: {updates}",
+            CATALOG.len()
+        ),
+        left => format!("Checking... installed {installed}, updates: {updates}, {left} left"),
     };
     canvas.text(MENU_WIDTH + 2, 2, &summary, Style::Accent);
 
@@ -323,13 +331,29 @@ fn draw_software(canvas: &mut Canvas, app: &App) {
         let selected = app.focus == Focus::Panel && i == software.item;
         let version = match &software.statuses[index] {
             Status::Installed(version) => version.as_str(),
-            _ => "not found",
+            _ => "-",
         };
-        let label = format!("{:<28} {version}", tool.name);
+        let latest = software.latest[index].as_deref();
+        let offer = match (&software.statuses[index], software.update_of(index), latest) {
+            (Status::Missing, _, Some(latest)) => format!("available {latest}"),
+            (_, Some(update), _) => format!("→ {update}"),
+            (_, None, Some(_)) => "up to date".into(),
+            _ => String::new(),
+        };
+        let label = format!(
+            "{:<OFFER_NAME$} {version:<OFFER_VERSION$} {offer}",
+            tool.name
+        );
         canvas.row(MENU_WIDTH + 1, 3 + y, width - 2, &label, selected);
         if software.statuses[index] == Status::Missing && !selected {
             let label = shorten(&label, width.saturating_sub(4));
             canvas.text(MENU_WIDTH + 2, 3 + y, &label, Style::Dim);
+        }
+        if software.update_of(index).is_some() {
+            let style = [Style::Check, Style::CheckSelected][usize::from(selected)];
+            let column = OFFER_NAME + OFFER_VERSION + 2;
+            let shown = shorten(&offer, width.saturating_sub(4 + column));
+            canvas.text(MENU_WIDTH + 2 + column, 3 + y, &shown, style);
         }
     });
 }

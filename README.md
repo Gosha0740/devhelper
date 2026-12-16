@@ -42,6 +42,9 @@ Shows which developer tools are installed and their versions: editors, languages
 build tools, containers, databases and utilities. Command line tools are looked up on your `PATH`,
 desktop applications in the list of installed programs. Press `m` to also see what is missing.
 
+The latest version of each tool comes from `winget`: installed tools show whether an update exists,
+missing ones show which version you can get. Nothing is installed or updated.
+
 The list lives in [`src/catalog.rs`](src/catalog.rs), one line per tool.
 
 ## Planned
