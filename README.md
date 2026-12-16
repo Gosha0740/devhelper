@@ -36,6 +36,14 @@ marked with `!`, explain why under the cursor and have to be checked one by one:
 - `.cargo\git` and the Maven repository, which may hold things that can no longer be downloaded;
 - anything already in the Recycle Bin.
 
+## Software
+
+Shows which developer tools are installed and their versions: editors, languages, package managers,
+build tools, containers, databases and utilities. Command line tools are looked up on your `PATH`,
+desktop applications in the list of installed programs. Press `m` to also see what is missing.
+
+The list lives in [`src/catalog.rs`](src/catalog.rs), one line per tool.
+
 ## Planned
 
 - Restore your tools after a system reinstall

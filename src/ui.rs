@@ -1,8 +1,10 @@
 use std::fmt::Write;
 
-use crate::app::{App, CLEANUP, Focus, SECTIONS};
+use crate::app::{App, CLEANUP, Focus, SECTIONS, SOFTWARE};
+use crate::catalog::CATALOG;
 use crate::cleanup::{Cleanup, Row, State, age_days, human_size};
 use crate::scan::Group;
+use crate::software::Status;
 use crate::update::VERSION;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -102,6 +104,7 @@ pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
             draw_menu(&mut canvas, app);
             match app.section {
                 CLEANUP => draw_cleanup(&mut canvas, app),
+                SOFTWARE => draw_software(&mut canvas, app),
                 _ => draw_panel(&mut canvas, app),
             }
             draw_hint(&mut canvas, app);
@@ -276,6 +279,59 @@ fn shorten(text: &str, width: usize) -> String {
     }
 }
 
+fn draw_software(canvas: &mut Canvas, app: &App) {
+    let software = &app.software;
+    let width = canvas.width - MENU_WIDTH;
+    let height = canvas.height - 2;
+    let border = border_style(app, Focus::Panel);
+    canvas.frame(MENU_WIDTH, 1, width, height, "Software", border);
+
+    let shown = software.visible();
+    let installed = software
+        .statuses
+        .iter()
+        .filter(|status| matches!(status, Status::Installed(_)))
+        .count();
+    let summary = match software.checking() {
+        0 => format!("Installed: {installed} of {}", CATALOG.len()),
+        left => format!("Checking... installed {installed}, {left} left"),
+    };
+    canvas.text(MENU_WIDTH + 2, 2, &summary, Style::Accent);
+
+    let mut lines = Vec::new();
+    let mut group = "";
+    shown.iter().enumerate().for_each(|(i, &index)| {
+        if group != CATALOG[index].group {
+            group = CATALOG[index].group;
+            lines.push((None, index));
+        }
+        lines.push((Some(i), index));
+    });
+    let current = lines.iter().position(|line| line.0 == Some(software.item));
+    let visible = height.saturating_sub(3);
+    let first = current.map_or(0, |current| (current + 1).saturating_sub(visible));
+
+    let rows = lines.iter().skip(first).take(visible).enumerate();
+    rows.for_each(|(y, &(row, index))| {
+        let tool = &CATALOG[index];
+        let Some(i) = row else {
+            canvas.text(MENU_WIDTH + 2, 3 + y, tool.group, Style::Accent);
+            return;
+        };
+        let selected = app.focus == Focus::Panel && i == software.item;
+        let version = match &software.statuses[index] {
+            Status::Installed(version) => version.as_str(),
+            _ => "not found",
+        };
+        let label = format!("{:<28} {version}", tool.name);
+        canvas.row(MENU_WIDTH + 1, 3 + y, width - 2, &label, selected);
+        if software.statuses[index] == Status::Missing && !selected {
+            let label = shorten(&label, width.saturating_sub(4));
+            canvas.text(MENU_WIDTH + 2, 3 + y, &label, Style::Dim);
+        }
+    });
+}
+
 fn draw_check(canvas: &mut Canvas, x: usize, y: usize, selected: bool) {
     let style = [Style::Check, Style::CheckSelected][usize::from(selected)];
     canvas.text(x + 2, y, "✓", style);
@@ -284,6 +340,7 @@ fn draw_check(canvas: &mut Canvas, x: usize, y: usize, selected: bool) {
 fn draw_hint(canvas: &mut Canvas, app: &App) {
     let hint = match (app.focus, app.section) {
         (Focus::Menu, _) => "↑↓ move   Enter/→/Tab open   q quit",
+        (Focus::Panel, SOFTWARE) => "↑↓ move   m show missing   r rescan   Esc back   q quit",
         (Focus::Panel, CLEANUP) => "Space check  a all  g group  o old  d delete  r rescan  Esc",
         (Focus::Panel, _) => "↑↓ move   Enter/Space check   Esc/←/Tab back   q quit",
     };

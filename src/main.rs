@@ -1,10 +1,12 @@
 mod app;
 mod caches;
+mod catalog;
 mod cleanup;
 mod install;
 mod rules;
 mod scan;
 mod sha256;
+mod software;
 mod term;
 mod ui;
 mod update;
@@ -24,6 +26,7 @@ fn main() -> io::Result<()> {
     let root = scan_root()?;
     let terminal = term::Terminal::new()?;
     let mut app = app::App::new(root, caches::installed());
+    app.software.scan();
     let messages = run_in_background();
     let mut screen = String::new();
 

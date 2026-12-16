@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::cleanup::Cleanup;
 use crate::scan::Folder;
+use crate::software::Software;
 use crate::term::Key;
 
 pub struct Section {
@@ -10,10 +11,15 @@ pub struct Section {
 }
 
 pub const CLEANUP: usize = 0;
+pub const SOFTWARE: usize = 1;
 
 pub const SECTIONS: &[Section] = &[
     Section {
         title: "Cleanup",
+        items: &[],
+    },
+    Section {
+        title: "Software",
         items: &[],
     },
     Section {
@@ -44,6 +50,7 @@ pub struct App {
     pub quit: bool,
     pub status: String,
     pub cleanup: Cleanup,
+    pub software: Software,
 }
 
 impl App {
@@ -59,11 +66,13 @@ impl App {
             quit: false,
             status: String::new(),
             cleanup: Cleanup::new(root, caches),
+            software: Software::new(),
         }
     }
 
     pub fn tick(&mut self) {
         self.cleanup.tick();
+        self.software.tick();
     }
 
     pub fn on_key(&mut self, key: Key) {
@@ -71,6 +80,7 @@ impl App {
             (_, Key::Char('q' | 'й' | '\x03')) => self.quit = !self.cleanup.is_deleting(),
             (Focus::Panel, Key::Esc | Key::Left | Key::Tab) => self.focus = Focus::Menu,
             (Focus::Panel, _) if self.section == CLEANUP => self.cleanup.on_key(key),
+            (Focus::Panel, _) if self.section == SOFTWARE => self.software.on_key(key),
             (_, Key::Up | Key::Char('k')) => self.step(-1),
             (_, Key::Down | Key::Char('j')) => self.step(1),
             (Focus::Menu, Key::Enter | Key::Right | Key::Tab) => {
@@ -112,12 +122,13 @@ mod tests {
     fn open_toggle_and_go_back() {
         let mut app = App::new(PathBuf::new(), Vec::new());
         app.on_key(Key::Down);
+        app.on_key(Key::Down);
         app.on_key(Key::Enter);
         app.on_key(Key::Char(' '));
-        assert_eq!(app.section, 1);
+        assert_eq!(app.section, 2);
         app.on_key(Key::Esc);
         assert_eq!(app.focus, Focus::Menu);
-        assert!(app.checked[1][0]);
+        assert!(app.checked[2][0]);
         assert!(!app.quit);
         app.on_key(Key::Char('q'));
         assert!(app.quit);
