@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -40,13 +41,15 @@ const NPM: Proof = Proof::Beside(&["package.json"]);
 const GRADLE: Proof = Proof::Beside(&["build.gradle", "build.gradle.kts"]);
 const DOTNET: Proof = Proof::Beside(&["*.csproj", "*.fsproj", "*.vbproj"]);
 
-const SYSTEM_FOLDERS: [&str; 4] = [
+const SYSTEM_FOLDERS: [&str; 5] = [
     "SystemRoot",
     "ProgramFiles",
     "ProgramFiles(x86)",
     "ProgramData",
+    "PUBLIC",
 ];
-const SYSTEM_WARNING: &str = "belongs to Windows or an installed program";
+
+const SDK_MARKERS: [&str; 2] = [r"bin\flutter.bat", r"platform-tools\adb.exe"];
 
 const fn venv(folder: &'static str) -> Rule {
     Rule {
@@ -79,21 +82,56 @@ pub fn junk(path: &Path, name: &str) -> Option<Folder> {
     let rule = RULES
         .iter()
         .find(|rule| rule.folder == name && proven(path, &rule.proof))?;
+    if path.ancestors().any(is_sdk) {
+        return None;
+    }
     let restorable = rule.restored_by.is_empty() || beside(path, rule.restored_by);
     Some(Folder {
-        warning: match is_system(path) {
-            true => Some(SYSTEM_WARNING),
-            false => (!restorable).then_some(rule.warning),
-        },
+        warning: (!restorable).then_some(rule.warning),
         ..Folder::new(path.to_path_buf(), rule.group)
     })
 }
 
-fn is_system(path: &Path) -> bool {
-    SYSTEM_FOLDERS
+fn is_sdk(folder: &Path) -> bool {
+    SDK_MARKERS
         .iter()
-        .filter_map(env::var_os)
-        .any(|folder| path.starts_with(PathBuf::from(folder)))
+        .any(|marker| folder.join(marker).is_file())
+}
+
+pub struct Installed(HashSet<String>);
+
+impl Installed {
+    pub fn detect() -> Self {
+        let profile = env::var_os("USERPROFILE").map_or_else(PathBuf::new, PathBuf::from);
+        let path = env::var_os("PATH").unwrap_or_default();
+        let tools = env::split_paths(&path).filter_map(|entry| tool_folder(entry, &profile));
+        let system = SYSTEM_FOLDERS
+            .iter()
+            .filter_map(env::var_os)
+            .map(PathBuf::from);
+        Installed(system.chain(tools).map(|folder| key(&folder)).collect())
+    }
+
+    pub fn contains(&self, folder: &Path) -> bool {
+        self.0.contains(&key(folder))
+    }
+}
+
+fn key(folder: &Path) -> String {
+    let text = folder.to_string_lossy().to_lowercase();
+    text.trim_end_matches('\\').to_string()
+}
+
+fn tool_folder(entry: PathBuf, profile: &Path) -> Option<PathBuf> {
+    let holds_profile = |folder: &Path| Path::new(&key(profile)).starts_with(key(folder));
+    let is_bin = entry
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"));
+    let parent = entry
+        .parent()
+        .filter(|parent| is_bin && !holds_profile(parent));
+    let folder = parent.map(Path::to_path_buf).unwrap_or(entry);
+    (folder.is_absolute() && !holds_profile(&folder)).then_some(folder)
 }
 
 fn proven(path: &Path, proof: &Proof) -> bool {
@@ -134,6 +172,8 @@ mod tests {
             "gradle/build.gradle.kts",
             "maven/pom.xml",
             "py/env/venv/pyvenv.cfg",
+            "flutter/bin/flutter.bat",
+            "flutter/tools/package.json",
         ];
         files.iter().for_each(|file| {
             let path = root.join(file);
@@ -152,9 +192,15 @@ mod tests {
         assert_eq!(group("gradle/build"), Some(Group::Java));
         assert_eq!(group("maven/target"), Some(Group::Java));
         assert_eq!(group("py/env/venv"), Some(Group::Python));
-        ["web/build", "web/bin", "app/.next", "py/venv"]
-            .iter()
-            .for_each(|folder| assert_eq!(group(folder), None, "{folder}"));
+        [
+            "web/build",
+            "web/bin",
+            "app/.next",
+            "py/venv",
+            "flutter/tools/.next",
+        ]
+        .iter()
+        .for_each(|folder| assert_eq!(group(folder), None, "{folder}"));
         assert!(
             junk(&root.join("py/env/venv"), "venv")
                 .unwrap()
@@ -165,9 +211,14 @@ mod tests {
     }
 
     #[test]
-    fn never_trusts_installed_programs() {
-        let programs = PathBuf::from(env::var_os("ProgramFiles").unwrap());
-        let found = junk(&programs.join("app").join("node_modules"), "node_modules");
-        assert_eq!(found.unwrap().warning, Some(SYSTEM_WARNING));
+    fn finds_installed_tools_by_path() {
+        let profile = Path::new(r"C:\Users\dev");
+        let tool = |entry: &str| tool_folder(entry.into(), profile);
+        assert_eq!(tool(r"C:\sdk\flutter\bin"), Some(r"C:\sdk\flutter".into()));
+        assert_eq!(tool(r"C:\Tools\node"), Some(r"C:\Tools\node".into()));
+        assert_eq!(tool(r"C:\Users\dev\bin"), Some(r"C:\Users\dev\bin".into()));
+        assert_eq!(tool(r"c:\users\DEV"), None);
+        assert_eq!(tool("C:\\"), None);
+        assert!(Installed::detect().contains(Path::new(&env::var_os("ProgramFiles").unwrap())));
     }
 }

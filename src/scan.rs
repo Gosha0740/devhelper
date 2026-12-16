@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
 use std::{fs, iter, thread};
 
-use crate::rules::junk;
+use crate::rules::{Installed, junk};
 
 const PROGRESS_STEP: usize = 100;
 
@@ -96,13 +96,14 @@ pub fn start(root: PathBuf, caches: Vec<Folder>) -> Receiver<Event> {
 fn walk(root: &Path, caches: &[Folder], events: &Sender<Event>, jobs: Sender<Job>) {
     let mut pending = vec![root.to_path_buf()];
     let mut visited = 0;
+    let installed = Installed::detect();
     while let Some(parent) = pending.pop() {
         visited += 1;
         if visited % PROGRESS_STEP == 0 && events.send(Event::Visited(visited)).is_err() {
             return;
         }
         for (path, name) in subfolders(&parent) {
-            if caches.iter().any(|cache| cache.path == path) {
+            if installed.contains(&path) || caches.iter().any(|cache| cache.path == path) {
                 continue;
             }
             if let Some(folder) = junk(&path, &name) {

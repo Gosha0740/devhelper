@@ -25,7 +25,10 @@ To search another folder, pass it as an argument: `dh D:\Projects`. Caches are l
 default locations.
 
 Each row shows the size and the number of days since the project around the folder last changed.
-Folders inside `Windows`, `Program Files` and `ProgramData`, and folders that may not be restorable (a `node_modules` with no lock file can belong to an
+Installed software is left out of the scan: `Windows`, `Program Files`, `ProgramData`, the public
+profile and the tools and SDKs found on your `PATH`. Flutter and Android SDKs are recognised even when they are not on it.
+
+Folders that may not be restorable (a `node_modules` with no lock file can belong to an
 installed program, a `venv` with no requirements file cannot be rebuilt), are marked with `!` and
 are never checked in bulk.
 
