@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 use std::{fs, thread};
 
-use crate::scan::{self, Folder, Kind};
+use crate::scan::{self, Event, Folder, Kind};
 use crate::term::Key;
+
+pub const OLD_DAYS: u64 = 30;
 
 pub struct Row {
     pub folder: Folder,
@@ -11,7 +14,7 @@ pub struct Row {
 }
 
 pub enum State {
-    Scanning(Receiver<Vec<Folder>>),
+    Scanning(Receiver<Event>),
     Listed,
     Confirming,
     Deleting(Receiver<Vec<PathBuf>>),
@@ -24,12 +27,12 @@ pub struct Cleanup {
     pub rows: Vec<Row>,
     pub item: usize,
     pub message: String,
+    pub visited: usize,
 }
 
 impl Cleanup {
     pub fn new(kind: Kind, root: PathBuf) -> Self {
-        let from = root.clone();
-        let state = State::Scanning(in_background(move || scan::find(&from, kind)));
+        let state = State::Scanning(scan::start(root.clone(), kind));
         Cleanup {
             kind,
             root,
@@ -37,21 +40,31 @@ impl Cleanup {
             rows: Vec::new(),
             item: 0,
             message: String::new(),
+            visited: 0,
         }
     }
 
     pub fn on_key(&mut self, key: Key) {
         match (&self.state, key) {
-            (State::Listed, Key::Up | Key::Char('k')) => self.step(-1),
-            (State::Listed, Key::Down | Key::Char('j')) => self.step(1),
-            (State::Listed, Key::Enter | Key::Char(' ')) => {
+            (State::Listed | State::Scanning(_), Key::Up | Key::Char('k')) => self.step(-1),
+            (State::Listed | State::Scanning(_), Key::Down | Key::Char('j')) => self.step(1),
+            (State::Listed | State::Scanning(_), Key::Enter | Key::Char(' ')) => {
                 if let Some(row) = self.rows.get_mut(self.item) {
                     row.checked = !row.checked;
                 }
             }
             (State::Listed, Key::Char('a' | 'ф')) => {
-                let all = self.rows.iter().all(|row| row.checked);
-                self.rows.iter_mut().for_each(|row| row.checked = !all);
+                let all = self.safe_rows().all(|row| row.checked);
+                match all {
+                    true => self.rows.iter_mut().for_each(|row| row.checked = false),
+                    false => self.safe_rows().for_each(|row| row.checked = true),
+                }
+            }
+            (State::Listed, Key::Char('o' | 'щ')) => {
+                self.rows.iter_mut().for_each(|row| {
+                    let old = age_days(&row.folder).is_some_and(|days| days >= OLD_DAYS);
+                    row.checked = old && !row.folder.risky;
+                });
             }
             (State::Listed, Key::Char('d' | 'в')) if self.checked().next().is_some() => {
                 self.state = State::Confirming;
@@ -64,17 +77,9 @@ impl Cleanup {
 
     pub fn tick(&mut self) {
         match &self.state {
-            State::Scanning(folders) => {
-                if let Ok(folders) = folders.try_recv() {
-                    self.rows = folders
-                        .into_iter()
-                        .map(|folder| Row {
-                            folder,
-                            checked: false,
-                        })
-                        .collect();
-                    self.state = State::Listed;
-                }
+            State::Scanning(events) => {
+                let events: Vec<Event> = events.try_iter().collect();
+                events.into_iter().for_each(|event| self.apply(event));
             }
             State::Deleting(deleted) => {
                 if let Ok(deleted) = deleted.try_recv() {
@@ -83,6 +88,34 @@ impl Cleanup {
             }
             _ => {}
         }
+    }
+
+    fn apply(&mut self, event: Event) {
+        match event {
+            Event::Visited(visited) => self.visited = visited,
+            Event::Found(folder) => self.insert(folder),
+            Event::Done => self.state = State::Listed,
+        }
+    }
+
+    fn insert(&mut self, folder: Folder) {
+        let position = self
+            .rows
+            .partition_point(|row| row.folder.size >= folder.size);
+        if self.item > 0 && position <= self.item {
+            self.item += 1;
+        }
+        self.rows.insert(
+            position,
+            Row {
+                folder,
+                checked: false,
+            },
+        );
+    }
+
+    fn safe_rows(&mut self) -> impl Iterator<Item = &mut Row> {
+        self.rows.iter_mut().filter(|row| !row.folder.risky)
     }
 
     pub fn is_deleting(&self) -> bool {
@@ -131,6 +164,11 @@ impl Cleanup {
     }
 }
 
+pub fn age_days(folder: &Folder) -> Option<u64> {
+    let age = folder.modified?.elapsed().unwrap_or(Duration::ZERO);
+    Some(age.as_secs() / 86_400)
+}
+
 pub fn human_size(bytes: u64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"];
     let unit = (bytes.max(1).ilog2() / 10).min(4) as usize;
@@ -149,7 +187,7 @@ fn in_background<T: Send + 'static>(task: impl FnOnce() -> T + Send + 'static) -
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::SystemTime;
 
     use super::*;
     use crate::scan::tests::sample;
@@ -177,8 +215,28 @@ mod tests {
         cleanup.on_key(Key::Char('y'));
         wait(&mut cleanup);
         assert!(!modules.exists());
-        assert!(cleanup.rows.is_empty());
+        assert!(root.join("program").join("node_modules").exists());
+        assert_eq!(cleanup.rows.len(), 1);
         assert_eq!(cleanup.message, "Freed 4 B");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn selects_only_old_projects() {
+        let root = sample("old");
+        let month_ago = SystemTime::now() - Duration::from_secs(40 * 86_400);
+        fs::File::options()
+            .write(true)
+            .open(root.join("web").join("package-lock.json"))
+            .and_then(|file| file.set_modified(month_ago))
+            .unwrap();
+        let mut cleanup = Cleanup::new(Kind::NodeModules, root.clone());
+        wait(&mut cleanup);
+
+        cleanup.on_key(Key::Char('o'));
+        let checked: Vec<&Folder> = cleanup.checked().collect();
+        assert_eq!(checked.len(), 1);
+        assert_eq!(checked[0].path, root.join("web").join("node_modules"));
         fs::remove_dir_all(root).unwrap();
     }
 

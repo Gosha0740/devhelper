@@ -5,7 +5,12 @@ It is a Rust rewrite of [NodeCleaner](https://github.com/Gosha0740/NodeCleaner),
 
 ## Cleanup
 
-Finds `node_modules` and Rust `target` folders, shows their sizes and deletes the ones you check.
+Finds `node_modules` and Rust `target` folders and deletes the ones you check.
+The list fills in while scanning, biggest first, with each folder's size and the number of days
+since the project around it last changed.
+
+A `node_modules` with no lock file next to it may belong to an installed program. It is marked
+with `!` and is never checked in bulk.
 Deletion is permanent and asks for confirmation first.
 
 It scans your user folder, skipping `AppData` and folders starting with a dot.
@@ -35,6 +40,7 @@ and creates the `devhelp` and `dh` commands. They work in a new terminal.
 | Enter, →, Tab     | open section |
 | Enter, Space      | check item   |
 | a                 | check all    |
+| o                 | check old    |
 | d, then y         | delete       |
 | Esc, ←, Tab       | back         |
 | q, Ctrl+C         | quit         |

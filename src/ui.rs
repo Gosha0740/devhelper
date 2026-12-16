@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use crate::app::{App, CLEANUP, Focus, SECTIONS};
-use crate::cleanup::{Cleanup, State, human_size};
+use crate::cleanup::{Cleanup, OLD_DAYS, State, age_days, human_size};
 use crate::update::VERSION;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -167,8 +167,10 @@ fn draw_cleanup(canvas: &mut Canvas, cleanup: &Cleanup) {
         let size = human_size(row.folder.size);
         let path = row.folder.path.strip_prefix(&cleanup.root);
         let path = path.unwrap_or(&row.folder.path).display().to_string();
-        let path = shorten(&path, width.saturating_sub(19));
-        let label = format!("{mark} {size:>9}  {path}");
+        let path = shorten(&path, width.saturating_sub(26));
+        let age = age_days(&row.folder).map_or("-".into(), |days| format!("{days}d"));
+        let risk = [' ', '!'][usize::from(row.folder.risky)];
+        let label = format!("{mark} {size:>9} {age:>5} {risk} {path}");
         canvas.row(
             MENU_WIDTH + 1,
             4 + line,
@@ -183,10 +185,19 @@ fn summary(cleanup: &Cleanup) -> String {
     let count = cleanup.checked().count();
     let checked = human_size(cleanup.checked().map(|folder| folder.size).sum());
     let total = human_size(cleanup.rows.iter().map(|row| row.folder.size).sum());
+    let risky = cleanup
+        .rows
+        .get(cleanup.item)
+        .is_some_and(|row| row.folder.risky);
     match cleanup.state {
-        State::Scanning(_) => "Scanning...".into(),
+        State::Scanning(_) => format!(
+            "Scanning... {} folders seen, found {}, {total}",
+            cleanup.visited,
+            cleanup.rows.len()
+        ),
         State::Deleting(_) => "Deleting...".into(),
         State::Confirming => format!("Delete {count} folders ({checked}) forever? y/n"),
+        State::Listed if risky => "! no lock file: may be part of a program".into(),
         State::Listed if count > 0 => format!("Checked: {count}, {checked}"),
         State::Listed if !cleanup.message.is_empty() => cleanup.message.clone(),
         State::Listed if cleanup.rows.is_empty() => "Nothing found".into(),
@@ -206,8 +217,8 @@ fn shorten(text: &str, width: usize) -> String {
 }
 
 fn draw_hint(canvas: &mut Canvas, app: &App) {
-    let hint = match (&app.cleanup, app.focus) {
-        (Some(_), _) => "Space check   a all   d delete   Esc back   q quit",
+    let hint: &str = match (&app.cleanup, app.focus) {
+        (Some(_), _) => &format!("Space check  a all  o older {OLD_DAYS}d  d delete  Esc back"),
         (None, Focus::Menu) => "↑↓ move   Enter/→/Tab open   q quit",
         (None, Focus::Panel) => "↑↓ move   Enter/Space select   Esc/←/Tab back   q quit",
     };
