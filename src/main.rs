@@ -26,7 +26,6 @@ fn main() -> io::Result<()> {
     let root = scan_root()?;
     let terminal = term::Terminal::new()?;
     let mut app = app::App::new(root, caches::installed());
-    app.software.scan();
     let messages = run_in_background();
     let mut screen = String::new();
 

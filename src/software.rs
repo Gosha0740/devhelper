@@ -40,7 +40,17 @@ impl Software {
         }
     }
 
-    pub fn scan(&mut self) {
+    pub fn start(&mut self) {
+        if !self.is_started() {
+            self.scan();
+        }
+    }
+
+    pub fn is_started(&self) -> bool {
+        self.results.is_some()
+    }
+
+    fn scan(&mut self) {
         let (sender, receiver) = mpsc::channel();
         self.statuses.fill(Status::Checking);
         self.results = Some(receiver);

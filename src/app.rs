@@ -86,6 +86,11 @@ impl App {
             (Focus::Menu, Key::Enter | Key::Right | Key::Tab) => {
                 self.focus = Focus::Panel;
                 self.item = 0;
+                match self.section {
+                    CLEANUP => self.cleanup.start(),
+                    SOFTWARE => self.software.start(),
+                    _ => {}
+                }
             }
             (Focus::Panel, Key::Enter | Key::Char(' ')) => {
                 let mark = &mut self.checked[self.section][self.item];

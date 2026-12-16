@@ -250,6 +250,7 @@ fn summary(cleanup: &Cleanup) -> String {
         .get(cleanup.item)
         .and_then(|row| row.folder.warning);
     match cleanup.state {
+        State::Idle => "Press Enter to scan".into(),
         State::Scanning(_) => format!(
             "Scanning... {} folders seen, found {}, {total}",
             cleanup.visited,
@@ -293,6 +294,7 @@ fn draw_software(canvas: &mut Canvas, app: &App) {
         .filter(|status| matches!(status, Status::Installed(_)))
         .count();
     let summary = match software.checking() {
+        _ if !software.is_started() => "Press Enter to check".into(),
         0 => format!("Installed: {installed} of {}", CATALOG.len()),
         left => format!("Checking... installed {installed}, {left} left"),
     };

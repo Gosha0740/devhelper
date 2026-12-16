@@ -5,7 +5,7 @@ It is a Rust rewrite of [NodeCleaner](https://github.com/Gosha0740/NodeCleaner),
 
 ## Cleanup
 
-The scan starts as soon as the app does. It finds build and dependency folders:
+The scan starts when you first open the section. It finds build and dependency folders:
 
 | Group   | Folders                                        | Only when                         |
 |---------|------------------------------------------------|-----------------------------------|

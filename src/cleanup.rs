@@ -15,6 +15,7 @@ pub struct Row {
 }
 
 pub enum State {
+    Idle,
     Scanning(Receiver<Event>),
     Listed,
     Confirming,
@@ -33,15 +34,21 @@ pub struct Cleanup {
 
 impl Cleanup {
     pub fn new(root: PathBuf, caches: Vec<Folder>) -> Self {
-        let state = State::Scanning(scan::start(root.clone(), caches.clone()));
         Cleanup {
             root,
             caches,
-            state,
+            state: State::Idle,
             rows: Vec::new(),
             item: 0,
             message: String::new(),
             visited: 0,
+        }
+    }
+
+    pub fn start(&mut self) {
+        if let State::Idle = self.state {
+            let events = scan::start(self.root.clone(), self.caches.clone());
+            self.state = State::Scanning(events);
         }
     }
 
@@ -62,6 +69,7 @@ impl Cleanup {
             }
             (State::Listed, Key::Char('r' | 'к')) => {
                 *self = Cleanup::new(self.root.clone(), std::mem::take(&mut self.caches));
+                self.start();
             }
             (State::Listed, Key::Char('o' | 'щ')) => {
                 self.rows.iter_mut().for_each(|row| {
@@ -205,6 +213,7 @@ mod tests {
     use crate::scan::tests::{sample, touch};
 
     fn wait(cleanup: &mut Cleanup) {
+        cleanup.start();
         while !matches!(cleanup.state, State::Listed) {
             thread::sleep(Duration::from_millis(10));
             cleanup.tick();
