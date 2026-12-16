@@ -138,9 +138,13 @@ pub fn window_size(output: Handle) -> io::Result<(usize, usize)> {
 }
 
 pub fn wait_key_press(input: Handle, timeout_ms: u32) -> io::Result<Option<KeyEvent>> {
-    if unsafe { WaitForSingleObject(input.0, timeout_ms) } == WAIT_TIMEOUT {
-        return Ok(None);
+    match unsafe { WaitForSingleObject(input.0, timeout_ms) } {
+        WAIT_TIMEOUT => Ok(None),
+        _ => read_key_press(input),
     }
+}
+
+fn read_key_press(input: Handle) -> io::Result<Option<KeyEvent>> {
     let mut record = InputRecord::default();
     let mut read = 0;
     check(unsafe { ReadConsoleInputW(input.0, &mut record, 1, &mut read) })?;
@@ -162,10 +166,10 @@ pub fn sha256(data: &[u8]) -> io::Result<String> {
             32,
         )
     };
-    if status != 0 {
-        return Err(io::Error::other(format!("BCryptHash: {status:#x}")));
+    match status {
+        0 => Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect()),
+        _ => Err(io::Error::other(format!("BCryptHash: {status:#x}"))),
     }
-    Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 pub fn user_variable(name: &str) -> io::Result<Option<(String, u32)>> {
@@ -242,9 +246,5 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 fn check(ok: i32) -> io::Result<()> {
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
+    (ok != 0).then_some(()).ok_or_else(io::Error::last_os_error)
 }

@@ -5,15 +5,19 @@ mod ui;
 mod update;
 mod win;
 
-use std::io;
+use std::sync::mpsc::{self, Receiver};
+use std::{io, thread};
 
 const TICK_MS: u32 = 200;
+const BACKGROUND_TASKS: &[fn() -> Option<String>] = match cfg!(debug_assertions) {
+    true => &[],
+    false => &[install::message, update::message],
+};
 
 fn main() -> io::Result<()> {
     let terminal = term::Terminal::new()?;
     let mut app = app::App::new();
-    app.status = install::start();
-    let updates = update::start();
+    let messages = run_in_background();
     let mut screen = String::new();
 
     while !app.quit {
@@ -26,9 +30,19 @@ fn main() -> io::Result<()> {
         if let Some(key) = terminal.read_key(TICK_MS)? {
             app.on_key(key);
         }
-        if let Ok(message) = updates.try_recv() {
+        if let Ok(message) = messages.try_recv() {
             app.status = message;
         }
     }
     Ok(())
+}
+
+fn run_in_background() -> Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        for message in BACKGROUND_TASKS.iter().filter_map(|task| task()) {
+            let _ = sender.send(message);
+        }
+    });
+    receiver
 }

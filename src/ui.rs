@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use crate::app::{App, Focus, SECTIONS};
 use crate::update::VERSION;
 
@@ -36,18 +38,13 @@ impl Canvas {
     }
 
     pub fn text(&mut self, x: usize, y: usize, text: &str, style: Style) {
-        if y >= self.height {
-            return;
-        }
-        for (x, c) in (x..self.width).zip(text.chars()) {
-            self.cells[y * self.width + x] = (c, style);
+        let row = self.cells.chunks_mut(self.width.max(1)).nth(y);
+        for (cell, c) in row.into_iter().flatten().skip(x).zip(text.chars()) {
+            *cell = (c, style);
         }
     }
 
     pub fn frame(&mut self, x: usize, y: usize, w: usize, h: usize, title: &str, style: Style) {
-        if w < 2 || h < 2 {
-            return;
-        }
         let line = "─".repeat(w - 2);
         self.text(x, y, &format!("┌{line}┐"), style);
         self.text(x, y + h - 1, &format!("└{line}┘"), style);
@@ -59,26 +56,18 @@ impl Canvas {
     }
 
     pub fn row(&mut self, x: usize, y: usize, width: usize, label: &str, selected: bool) {
-        let style = if selected {
-            Style::Selected
-        } else {
-            Style::Normal
-        };
+        let style = [Style::Normal, Style::Selected][usize::from(selected)];
         let inner = width.saturating_sub(2);
         self.text(x, y, &format!(" {label:<inner$.inner$} "), style);
     }
 
     pub fn to_ansi(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(self.cells.len() * 4);
         for (y, row) in self.cells.chunks(self.width.max(1)).enumerate() {
-            out.push_str(&format!("\x1b[{};1H", y + 1));
-            let mut current = None;
-            for &(c, style) in row {
-                if current != Some(style) {
-                    out.push_str(style.ansi());
-                    current = Some(style);
-                }
-                out.push(c);
+            let _ = write!(out, "\x1b[{};1H", y + 1);
+            for run in row.chunk_by(|a, b| a.1 == b.1) {
+                out.push_str(run[0].1.ansi());
+                out.extend(run.iter().map(|cell| cell.0));
             }
         }
         out.push_str("\x1b[0m");
@@ -89,17 +78,21 @@ impl Canvas {
 const MIN_WIDTH: usize = 50;
 const MIN_HEIGHT: usize = 10;
 const MENU_WIDTH: usize = 22;
+const MARKS: [&str; 2] = ["[ ]", "[x]"];
 
 pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
     let mut canvas = Canvas::new(width, height);
-    if width < MIN_WIDTH || height < MIN_HEIGHT {
-        canvas.text(0, 0, "Окно слишком маленькое", Style::Accent);
-        canvas.text(0, 1, "q — выход", Style::Dim);
-    } else {
-        draw_title(&mut canvas, app);
-        draw_menu(&mut canvas, app);
-        draw_panel(&mut canvas, app);
-        draw_hint(&mut canvas, app);
+    match (width, height) {
+        (MIN_WIDTH.., MIN_HEIGHT..) => {
+            draw_title(&mut canvas, app);
+            draw_menu(&mut canvas, app);
+            draw_panel(&mut canvas, app);
+            draw_hint(&mut canvas, app);
+        }
+        _ => {
+            canvas.text(0, 0, "Окно слишком маленькое", Style::Accent);
+            canvas.text(0, 1, "q — выход", Style::Dim);
+        }
     }
     canvas
 }
@@ -133,13 +126,9 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
     let items = section.items.iter().enumerate().skip(first).take(visible);
 
     for (line, (i, item)) in items.enumerate() {
-        let mark = if app.checked[app.section][i] {
-            "x"
-        } else {
-            " "
-        };
+        let mark = MARKS[usize::from(app.checked[app.section][i])];
         let selected = app.focus == Focus::Panel && i == app.item;
-        let label = format!("[{mark}] {item}");
+        let label = format!("{mark} {item}");
         canvas.row(MENU_WIDTH + 1, 2 + line, width - 2, &label, selected);
     }
 }
@@ -153,9 +142,5 @@ fn draw_hint(canvas: &mut Canvas, app: &App) {
 }
 
 fn border_style(app: &App, focus: Focus) -> Style {
-    if app.focus == focus {
-        Style::Accent
-    } else {
-        Style::Dim
-    }
+    [Style::Dim, Style::Accent][usize::from(app.focus == focus)]
 }

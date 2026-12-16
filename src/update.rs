@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::{self, Receiver};
-use std::{env, fs, io, thread};
+use std::{env, fs, io};
 
 use crate::win;
 
@@ -10,19 +9,11 @@ const ASSET: &str = "devhelper.exe";
 const SUMS: &str = "SHA256SUMS";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub fn start() -> Receiver<String> {
-    let (sender, receiver) = mpsc::channel();
-    if !cfg!(debug_assertions) {
-        thread::spawn(move || {
-            let message = match run() {
-                Ok(Some(tag)) => format!("Обновлено до {tag}, перезапустите программу"),
-                Ok(None) => return,
-                Err(error) => format!("Не удалось обновиться: {error}"),
-            };
-            let _ = sender.send(message);
-        });
+pub fn message() -> Option<String> {
+    match run() {
+        Ok(tag) => tag.map(|tag| format!("Обновлено до {tag}, перезапустите программу")),
+        Err(error) => Some(format!("Не удалось обновиться: {error}")),
     }
-    receiver
 }
 
 fn run() -> io::Result<Option<String>> {
@@ -30,12 +21,9 @@ fn run() -> io::Result<Option<String>> {
     let old = exe.with_extension("old");
     let _ = fs::remove_file(&old);
 
-    let Some(tag) = latest_tag() else {
+    let Some(tag) = latest_tag().filter(|tag| is_newer(tag, VERSION)) else {
         return Ok(None);
     };
-    if !is_newer(&tag, VERSION) {
-        return Ok(None);
-    }
 
     let new = exe.with_extension("new");
     let result = install(&tag, &exe, &new, &old);
@@ -55,9 +43,9 @@ fn install(tag: &str, exe: &Path, new: &Path, old: &Path) -> io::Result<()> {
         new.as_os_str(),
         format!("{base}/{ASSET}").as_ref(),
     ])?;
-    if win::sha256(&fs::read(new)?)? != expected {
-        return Err(io::Error::other("контрольная сумма не совпала"));
-    }
+    (win::sha256(&fs::read(new)?)? == expected)
+        .then_some(())
+        .ok_or_else(|| io::Error::other("контрольная сумма не совпала"))?;
 
     fs::rename(exe, old)?;
     fs::rename(new, exe).inspect_err(|_| {
@@ -80,10 +68,9 @@ fn curl<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> io::Result<Vec<u8>> {
         .args(["--connect-timeout", "10", "--max-time", "120"])
         .args(args)
         .output()?;
-    if output.status.success() {
-        Ok(output.stdout)
-    } else {
-        Err(io::Error::other(format!("curl: {}", output.status)))
+    match output.status.success() {
+        true => Ok(output.stdout),
+        false => Err(io::Error::other(format!("curl: {}", output.status))),
     }
 }
 

@@ -7,14 +7,12 @@ const EXE: &str = "devhelper.exe";
 const COMMANDS: [&str; 2] = ["devhelp.cmd", "dh.cmd"];
 const SHIM: &str = "@\"%~dp0devhelper.exe\" %*\r\n";
 
-pub fn start() -> String {
-    if cfg!(debug_assertions) {
-        return String::new();
-    }
+pub fn message() -> Option<String> {
     match install() {
-        Ok(true) => "Команды devhelp и dh добавлены, откройте новый терминал".into(),
-        Ok(false) => String::new(),
-        Err(error) => format!("Не удалось добавить команды: {error}"),
+        Ok(added) => {
+            added.then(|| "Команды devhelp и dh добавлены, откройте новый терминал".into())
+        }
+        Err(error) => Some(format!("Не удалось добавить команды: {error}")),
     }
 }
 
@@ -45,18 +43,14 @@ fn add_to_path(folder: &str) -> io::Result<bool> {
 
 fn with_entry(path: &str, folder: &str) -> Option<String> {
     let normalize = |entry: &str| entry.trim_end_matches('\\').to_lowercase();
-    if path
+    let present = path
         .split(';')
-        .any(|entry| normalize(entry) == normalize(folder))
-    {
-        return None;
-    }
-    let path = path.trim_end_matches(';');
-    if path.is_empty() {
-        Some(folder.to_string())
-    } else {
-        Some(format!("{path};{folder}"))
-    }
+        .any(|entry| normalize(entry) == normalize(folder));
+    let entries = [path.trim_end_matches(';'), folder];
+    (!present).then(|| {
+        let filled: Vec<_> = entries.into_iter().filter(|e| !e.is_empty()).collect();
+        filled.join(";")
+    })
 }
 
 #[cfg(test)]
