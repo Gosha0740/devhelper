@@ -21,6 +21,10 @@ if (($path -split ';' | ForEach-Object TrimEnd '\') -notcontains $folder) {
 }
 ";
 
+pub fn run() -> io::Result<()> {
+    install().map(drop)
+}
+
 pub fn message() -> Option<String> {
     match install() {
         Ok(added) => added.then(|| "Added the devhelp and dh commands, open a new terminal".into()),

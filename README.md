@@ -57,7 +57,15 @@ The list lives in [`src/catalog.rs`](src/catalog.rs), one line per tool.
 
 ## Install
 
-Download `devhelper.exe` from the [latest release](https://github.com/Gosha0740/devhelper/releases/latest) and run it.
+Run this in PowerShell, no administrator rights needed:
+
+```powershell
+irm https://github.com/Gosha0740/devhelper/releases/latest/download/install.ps1 | iex
+```
+
+Then type `dh`. The script downloads the latest release, verifies its SHA-256 and adds the commands.
+
+You can also download `devhelper.exe` from the [latest release](https://github.com/Gosha0740/devhelper/releases/latest) and run it.
 From then on it updates itself: on start it checks for a new release, verifies the SHA-256
 and replaces its own exe. The new version takes effect on the next start.
 

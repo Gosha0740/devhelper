@@ -23,6 +23,12 @@ const BACKGROUND_TASKS: &[fn() -> Option<String>] = match cfg!(debug_assertions)
 };
 
 fn main() -> io::Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--install")
+    {
+        return install::run();
+    }
     let root = scan_root()?;
     let mut terminal = term::Terminal::new()?;
     let mut app = app::App::new(root, caches::installed());
