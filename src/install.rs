@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::process::Command;
 use std::{env, fs, io};
 
 use crate::win;
@@ -6,6 +7,19 @@ use crate::win;
 const EXE: &str = "devhelper.exe";
 const COMMANDS: [&str; 2] = ["devhelp.cmd", "dh.cmd"];
 const SHIM: &str = "@\"%~dp0devhelper.exe\" %*\r\n";
+const ADD_TO_PATH: &str = r"
+$ErrorActionPreference = 'Stop'
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+$path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+$folder = $env:DEVHELPER_FOLDER
+if (($path -split ';' | ForEach-Object TrimEnd '\') -notcontains $folder) {
+    $kind = 'ExpandString'
+    if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }
+    $key.SetValue('Path', (@($path.TrimEnd(';'), $folder) -ne '') -join ';', $kind)
+    [Environment]::SetEnvironmentVariable('DEVHELPER_FOLDER', [NullString]::Value, 'User')
+    'added'
+}
+";
 
 pub fn message() -> Option<String> {
     match install() {
@@ -28,39 +42,20 @@ fn install() -> io::Result<bool> {
     COMMANDS
         .iter()
         .try_for_each(|command| fs::write(folder.join(command), SHIM))?;
-    add_to_path(&folder.to_string_lossy())
+
+    match env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|p| p == folder)) {
+        true => Ok(false),
+        false => add_to_path(&folder),
+    }
 }
 
-fn add_to_path(folder: &str) -> io::Result<bool> {
-    let (path, kind) = win::user_variable("Path")?.unwrap_or((String::new(), win::REG_EXPAND_SZ));
-    let Some(new_path) = with_entry(&path, folder) else {
-        return Ok(false);
-    };
-    win::set_user_variable("Path", &new_path, kind)?;
-    win::announce_environment_change();
-    Ok(true)
-}
-
-fn with_entry(path: &str, folder: &str) -> Option<String> {
-    let normalize = |entry: &str| entry.trim_end_matches('\\').to_lowercase();
-    let present = path
-        .split(';')
-        .any(|entry| normalize(entry) == normalize(folder));
-    let entries = [path.trim_end_matches(';'), folder];
-    (!present).then(|| {
-        let filled: Vec<_> = entries.into_iter().filter(|e| !e.is_empty()).collect();
-        filled.join(";")
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn appends_folder_once() {
-        assert_eq!(with_entry("", r"C:\dh"), Some(r"C:\dh".into()));
-        assert_eq!(with_entry(r"C:\a;", r"C:\dh"), Some(r"C:\a;C:\dh".into()));
-        assert_eq!(with_entry(r"C:\a;c:\DH\", r"C:\dh"), None);
+fn add_to_path(folder: &Path) -> io::Result<bool> {
+    let output = Command::new(win::system32(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", ADD_TO_PATH])
+        .env("DEVHELPER_FOLDER", folder)
+        .output()?;
+    match output.status.success() {
+        true => Ok(output.stdout.starts_with(b"added")),
+        false => Err(io::Error::other("PowerShell не смог изменить PATH")),
     }
 }

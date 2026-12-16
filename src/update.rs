@@ -1,8 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::{env, fs, io};
 
-use crate::win;
+use crate::{sha256, win};
 
 const REPO: &str = "https://github.com/Gosha0740/devhelper";
 const ASSET: &str = "devhelper.exe";
@@ -43,7 +43,7 @@ fn install(tag: &str, exe: &Path, new: &Path, old: &Path) -> io::Result<()> {
         new.as_os_str(),
         format!("{base}/{ASSET}").as_ref(),
     ])?;
-    (win::sha256(&fs::read(new)?)? == expected)
+    (sha256::hex(&fs::read(new)?) == expected)
         .then_some(())
         .ok_or_else(|| io::Error::other("контрольная сумма не совпала"))?;
 
@@ -62,8 +62,7 @@ fn latest_tag() -> Option<String> {
 }
 
 fn curl<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> io::Result<Vec<u8>> {
-    let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let output = Command::new(PathBuf::from(root).join(r"System32\curl.exe"))
+    let output = Command::new(win::system32("curl.exe"))
         .args(["--silent", "--fail", "--proto", "=https"])
         .args(["--connect-timeout", "10", "--max-time", "120"])
         .args(args)
@@ -106,12 +105,8 @@ mod tests {
     }
 
     #[test]
-    fn hashes_and_reads_sums() {
-        let hash = win::sha256(b"abc").unwrap();
-        assert_eq!(
-            hash,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+    fn reads_sums() {
+        let hash = "ab".repeat(32);
         let sums = format!("{hash}  {ASSET}\n");
         assert_eq!(find_hash(&sums, ASSET), Some(hash));
         assert_eq!(find_hash(&sums, "other.exe"), None);

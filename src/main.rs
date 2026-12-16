@@ -1,5 +1,6 @@
 mod app;
 mod install;
+mod sha256;
 mod term;
 mod ui;
 mod update;
