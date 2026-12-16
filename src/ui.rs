@@ -39,19 +39,21 @@ impl Canvas {
 
     pub fn text(&mut self, x: usize, y: usize, text: &str, style: Style) {
         let row = self.cells.chunks_mut(self.width.max(1)).nth(y);
-        for (cell, c) in row.into_iter().flatten().skip(x).zip(text.chars()) {
-            *cell = (c, style);
-        }
+        row.into_iter()
+            .flatten()
+            .skip(x)
+            .zip(text.chars())
+            .for_each(|(cell, c)| *cell = (c, style));
     }
 
     pub fn frame(&mut self, x: usize, y: usize, w: usize, h: usize, title: &str, style: Style) {
         let line = "─".repeat(w - 2);
         self.text(x, y, &format!("┌{line}┐"), style);
         self.text(x, y + h - 1, &format!("└{line}┘"), style);
-        for row in y + 1..y + h - 1 {
+        (y + 1..y + h - 1).for_each(|row| {
             self.text(x, row, "│", style);
             self.text(x + w - 1, row, "│", style);
-        }
+        });
         self.text(x + 2, y, &format!(" {title} "), style);
     }
 
@@ -63,13 +65,14 @@ impl Canvas {
 
     pub fn to_ansi(&self) -> String {
         let mut out = String::with_capacity(self.cells.len() * 4);
-        for (y, row) in self.cells.chunks(self.width.max(1)).enumerate() {
+        let rows = self.cells.chunks(self.width.max(1));
+        rows.enumerate().for_each(|(y, row)| {
             let _ = write!(out, "\x1b[{};1H", y + 1);
-            for run in row.chunk_by(|a, b| a.1 == b.1) {
+            row.chunk_by(|a, b| a.1 == b.1).for_each(|run| {
                 out.push_str(run[0].1.ansi());
                 out.extend(run.iter().map(|cell| cell.0));
-            }
-        }
+            });
+        });
         out.push_str("\x1b[0m");
         out
     }
@@ -108,10 +111,10 @@ fn draw_menu(canvas: &mut Canvas, app: &App) {
     let border = border_style(app, Focus::Menu);
     canvas.frame(0, 1, MENU_WIDTH, height, "Меню", border);
 
-    for (i, section) in SECTIONS.iter().enumerate() {
+    SECTIONS.iter().enumerate().for_each(|(i, section)| {
         let selected = i == app.section;
         canvas.row(1, 2 + i, MENU_WIDTH - 2, section.title, selected);
-    }
+    });
 }
 
 fn draw_panel(canvas: &mut Canvas, app: &App) {
@@ -125,12 +128,12 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
     let first = (app.item + 1).saturating_sub(visible);
     let items = section.items.iter().enumerate().skip(first).take(visible);
 
-    for (line, (i, item)) in items.enumerate() {
+    items.enumerate().for_each(|(line, (i, item))| {
         let mark = MARKS[usize::from(app.checked[app.section][i])];
         let selected = app.focus == Focus::Panel && i == app.item;
         let label = format!("{mark} {item}");
         canvas.row(MENU_WIDTH + 1, 2 + line, width - 2, &label, selected);
-    }
+    });
 }
 
 fn draw_hint(canvas: &mut Canvas, app: &App) {

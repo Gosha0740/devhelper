@@ -40,9 +40,12 @@ fn main() -> io::Result<()> {
 fn run_in_background() -> Receiver<String> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        for message in BACKGROUND_TASKS.iter().filter_map(|task| task()) {
-            let _ = sender.send(message);
-        }
+        BACKGROUND_TASKS
+            .iter()
+            .filter_map(|task| task())
+            .for_each(|message| {
+                let _ = sender.send(message);
+            });
     });
     receiver
 }

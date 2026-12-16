@@ -25,9 +25,9 @@ fn install() -> io::Result<bool> {
     if !exe.exists() {
         fs::copy(env::current_exe()?, exe)?;
     }
-    for command in COMMANDS {
-        fs::write(folder.join(command), SHIM)?;
-    }
+    COMMANDS
+        .iter()
+        .try_for_each(|command| fs::write(folder.join(command), SHIM))?;
     add_to_path(&folder.to_string_lossy())
 }
 
