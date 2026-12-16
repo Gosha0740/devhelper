@@ -11,15 +11,23 @@ pub enum Style {
     Accent,
     Selected,
     Dim,
+    Check,
+    CheckSelected,
+    Warning,
+    WarningSelected,
 }
 
 impl Style {
     fn ansi(self) -> &'static str {
         match self {
             Style::Normal => "\x1b[0m",
-            Style::Accent => "\x1b[0;1;36m",
-            Style::Selected => "\x1b[0;30;46m",
+            Style::Accent => "\x1b[0;1;38;5;208m",
+            Style::Selected => "\x1b[0;30;48;5;208m",
             Style::Dim => "\x1b[0;90m",
+            Style::Check => "\x1b[0;1;92m",
+            Style::CheckSelected => "\x1b[0;1;38;5;22;48;5;208m",
+            Style::Warning => "\x1b[0;1;91m",
+            Style::WarningSelected => "\x1b[0;1;97;41m",
         }
     }
 }
@@ -83,7 +91,8 @@ impl Canvas {
 const MIN_WIDTH: usize = 50;
 const MIN_HEIGHT: usize = 10;
 const MENU_WIDTH: usize = 22;
-const MARKS: [&str; 2] = ["[ ]", "[x]"];
+const MARKS: [&str; 2] = ["[ ]", "[✓]"];
+const WARNING_COLUMN: usize = 21;
 
 pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
     let mut canvas = Canvas::new(width, height);
@@ -138,6 +147,9 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
         let selected = app.focus == Focus::Panel && i == app.item;
         let label = format!("{mark} {item}");
         canvas.row(MENU_WIDTH + 1, 2 + line, width - 2, &label, selected);
+        if app.section != CLEANUP && app.checked[app.section][i] {
+            draw_check(canvas, MENU_WIDTH + 1, 2 + line, selected);
+        }
     });
 }
 
@@ -157,7 +169,10 @@ fn draw_cleanup(canvas: &mut Canvas, app: &App) {
     let left = MENU_WIDTH + 2;
     let root = shorten(&cleanup.root.display().to_string(), inner);
     canvas.text(left, 2, &root, Style::Dim);
-    canvas.text(left, 3, &summary(cleanup), Style::Accent);
+    let summary = summary(cleanup);
+    let alarming = matches!(cleanup.state, State::Confirming) || summary.starts_with('!');
+    let style = [Style::Accent, Style::Warning][usize::from(alarming)];
+    canvas.text(left, 3, &summary, style);
 
     let lines = grouped(cleanup);
     let current = lines
@@ -175,6 +190,13 @@ fn draw_cleanup(canvas: &mut Canvas, app: &App) {
             let selected = app.focus == Focus::Panel && *i == cleanup.item;
             let label = row_label(cleanup, row, width.saturating_sub(26));
             canvas.row(MENU_WIDTH + 1, 4 + y, width - 2, &label, selected);
+            if row.checked {
+                draw_check(canvas, MENU_WIDTH + 1, 4 + y, selected);
+            }
+            if row.folder.warning.is_some() {
+                let style = [Style::Warning, Style::WarningSelected][usize::from(selected)];
+                canvas.text(MENU_WIDTH + 1 + WARNING_COLUMN, 4 + y, "!", style);
+            }
         }
     });
 }
@@ -252,6 +274,11 @@ fn shorten(text: &str, width: usize) -> String {
         }
         false => text.to_string(),
     }
+}
+
+fn draw_check(canvas: &mut Canvas, x: usize, y: usize, selected: bool) {
+    let style = [Style::Check, Style::CheckSelected][usize::from(selected)];
+    canvas.text(x + 2, y, "✓", style);
 }
 
 fn draw_hint(canvas: &mut Canvas, app: &App) {
