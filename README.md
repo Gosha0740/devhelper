@@ -5,8 +5,18 @@ It is a Rust rewrite of [NodeCleaner](https://github.com/Gosha0740/NodeCleaner),
 
 ## Cleanup
 
-The scan starts as soon as the app does. It finds `node_modules`, Rust `target` folders and
-package manager caches (npm, Yarn, pnpm, Bun, Deno, Cargo, pip, uv, Poetry, Go, Gradle, Maven,
+The scan starts as soon as the app does. It finds build and dependency folders:
+
+| Group   | Folders                                        | Only when                         |
+|---------|------------------------------------------------|-----------------------------------|
+| Node.js | `node_modules`                                 | always                            |
+| Node.js | `.next`, `.nuxt`, `.turbo`, `.angular`         | next to `package.json`            |
+| Rust    | `target`                                       | next to `Cargo.toml`              |
+| Python  | `venv`, `.venv`                                | contains `pyvenv.cfg`             |
+| Java    | `target`, `build`                              | next to a Maven or Gradle file    |
+| .NET    | `bin`, `obj`                                   | next to a C#, F# or VB project    |
+
+It also finds package manager caches (npm, Yarn, pnpm, Bun, Deno, Cargo, pip, uv, Poetry, Go, Gradle, Maven,
 NuGet, Composer), groups them by language and deletes the ones you check.
 Deletion is permanent and asks for confirmation first.
 
@@ -16,7 +26,7 @@ default locations.
 
 Each row shows the size and the number of days since the project around the folder last changed.
 Folders marked with `!` may not be restorable (a `node_modules` with no lock file can belong to an
-installed program) and are never checked in bulk.
+installed program, a `venv` with no requirements file cannot be rebuilt) and are never checked in bulk.
 
 ## Planned
 

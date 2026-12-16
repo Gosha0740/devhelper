@@ -4,16 +4,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
 use std::{fs, iter, thread};
 
-const LOCK_FILES: [&str; 6] = [
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-    "yarn.lock",
-    "pnpm-lock.yaml",
-    "bun.lock",
-    "bun.lockb",
-];
+use crate::rules::junk;
+
 const PROGRESS_STEP: usize = 100;
-const NO_LOCK_WARNING: &str = "no lock file: may be part of a program";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Group {
@@ -122,24 +115,6 @@ fn walk(root: &Path, caches: &[Folder], events: &Sender<Event>, jobs: Sender<Job
     }
 }
 
-fn junk(path: &Path, name: &str) -> Option<Folder> {
-    match name {
-        "node_modules" => {
-            let locked = LOCK_FILES
-                .iter()
-                .any(|lock| path.with_file_name(lock).is_file());
-            Some(Folder {
-                warning: (!locked).then_some(NO_LOCK_WARNING),
-                ..Folder::new(path.to_path_buf(), Group::Node)
-            })
-        }
-        "target" if path.with_file_name("Cargo.toml").is_file() => {
-            Some(Folder::new(path.to_path_buf(), Group::Rust))
-        }
-        _ => None,
-    }
-}
-
 fn measure(Job { folder, project }: Job) -> Folder {
     Folder {
         size: size(&folder.path),
@@ -186,7 +161,7 @@ fn last_change(project: &Path) -> Option<SystemTime> {
             let data = entry.metadata().ok()?;
             let name = entry.file_name().to_string_lossy().into_owned();
             match data.is_dir() {
-                true if is_skipped(&name) || name == "target" => None,
+                true if is_skipped(&name) || junk(&entry.path(), &name).is_some() => None,
                 true => last_change(&entry.path()),
                 false => data.modified().ok(),
             }

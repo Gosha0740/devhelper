@@ -240,11 +240,15 @@ mod tests {
     fn selects_only_old_projects() {
         let root = sample("old");
         let month_ago = SystemTime::now() - Duration::from_secs(40 * 86_400);
-        fs::File::options()
-            .write(true)
-            .open(root.join("web").join("package-lock.json"))
-            .and_then(|file| file.set_modified(month_ago))
-            .unwrap();
+        ["web/package-lock.json", "web/target/keep.txt"]
+            .iter()
+            .for_each(|file| {
+                fs::File::options()
+                    .write(true)
+                    .open(root.join(file))
+                    .and_then(|file| file.set_modified(month_ago))
+                    .unwrap();
+            });
         let mut cleanup = Cleanup::new(root.clone(), Vec::new());
         wait(&mut cleanup);
 

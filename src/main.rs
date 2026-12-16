@@ -2,6 +2,7 @@ mod app;
 mod caches;
 mod cleanup;
 mod install;
+mod rules;
 mod scan;
 mod sha256;
 mod term;
