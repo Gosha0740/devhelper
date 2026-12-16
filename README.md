@@ -38,3 +38,7 @@ cargo run
 
 `dev` is the main branch, `master` always matches the releases.
 To release: Actions → Release → Run workflow.
+
+## License
+
+[MIT](LICENSE)
