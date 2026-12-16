@@ -43,7 +43,10 @@ build tools, containers, databases and utilities. Command line tools are looked 
 desktop applications in the list of installed programs. Press `m` to also see what is missing.
 
 The latest version of each tool comes from `winget`: installed tools show whether an update exists,
-missing ones show which version you can get. Nothing is installed or updated.
+missing ones show which version you can get.
+
+Press `Enter` on a tool to install or update it. After you confirm, `winget` runs in the same window,
+so you see its progress and answer its questions yourself.
 
 The list lives in [`src/catalog.rs`](src/catalog.rs), one line per tool.
 

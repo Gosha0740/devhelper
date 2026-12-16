@@ -24,7 +24,7 @@ const BACKGROUND_TASKS: &[fn() -> Option<String>] = match cfg!(debug_assertions)
 
 fn main() -> io::Result<()> {
     let root = scan_root()?;
-    let terminal = term::Terminal::new()?;
+    let mut terminal = term::Terminal::new()?;
     let mut app = app::App::new(root, caches::installed());
     let messages = run_in_background();
     let mut screen = String::new();
@@ -43,8 +43,25 @@ fn main() -> io::Result<()> {
             app.status = message;
         }
         app.tick();
+        if let Some(request) = app.software.take_request() {
+            drop(terminal);
+            run_winget(request)?;
+            terminal = term::Terminal::new()?;
+            screen.clear();
+            app.software.rescan_after_install();
+        }
     }
     Ok(())
+}
+
+fn run_winget(request: software::Request) -> io::Result<()> {
+    let action = request.action.verb();
+    term::write(&format!("winget {action} {}\n\n", request.package()))?;
+    if let Err(error) = request.run() {
+        term::write(&format!("\n{error}\n"))?;
+    }
+    term::write("\nPress Enter to return to devhelper")?;
+    io::stdin().read_line(&mut String::new()).map(drop)
 }
 
 fn scan_root() -> io::Result<PathBuf> {

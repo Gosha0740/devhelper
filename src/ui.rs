@@ -306,7 +306,14 @@ fn draw_software(canvas: &mut Canvas, app: &App) {
         ),
         left => format!("Checking... installed {installed}, updates: {updates}, {left} left"),
     };
-    canvas.text(MENU_WIDTH + 2, 2, &summary, Style::Accent);
+    match software.confirming {
+        Some(request) => {
+            let action = request.action.verb();
+            let question = format!("Run winget {action} {}? y/n", request.package());
+            canvas.text(MENU_WIDTH + 2, 2, &question, Style::Warning);
+        }
+        None => canvas.text(MENU_WIDTH + 2, 2, &summary, Style::Accent),
+    }
 
     let mut lines = Vec::new();
     let mut group = "";
@@ -366,7 +373,7 @@ fn draw_check(canvas: &mut Canvas, x: usize, y: usize, selected: bool) {
 fn draw_hint(canvas: &mut Canvas, app: &App) {
     let hint = match (app.focus, app.section) {
         (Focus::Menu, _) => "↑↓ move   Enter/→/Tab open   q quit",
-        (Focus::Panel, SOFTWARE) => "↑↓ move   m show missing   r rescan   Esc back   q quit",
+        (Focus::Panel, SOFTWARE) => "↑↓ move  Enter install/update  m missing  r rescan  Esc back",
         (Focus::Panel, CLEANUP) => "Space check  a all  g group  o old  d delete  r rescan  Esc",
         (Focus::Panel, _) => "↑↓ move   Enter/Space check   Esc/←/Tab back   q quit",
     };

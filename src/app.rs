@@ -78,6 +78,7 @@ impl App {
     pub fn on_key(&mut self, key: Key) {
         match (self.focus, key) {
             (_, Key::Char('q' | 'й' | '\x03')) => self.quit = !self.cleanup.is_deleting(),
+            (Focus::Panel, _) if self.software.confirming.is_some() => self.software.on_key(key),
             (Focus::Panel, Key::Esc | Key::Left | Key::Tab) => self.focus = Focus::Menu,
             (Focus::Panel, _) if self.section == CLEANUP => self.cleanup.on_key(key),
             (Focus::Panel, _) if self.section == SOFTWARE => self.software.on_key(key),

@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -11,6 +12,7 @@ use crate::win;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const LOOKUPS_AT_ONCE: usize = 6;
+const READ_PATH: &str = "[Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')";
 const EXTENSIONS: [&str; 3] = ["exe", "cmd", "bat"];
 const UNINSTALL_KEYS: [&str; 3] = [
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -25,6 +27,46 @@ pub enum Status {
     Missing,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Action {
+    Install,
+    Upgrade,
+}
+
+impl Action {
+    pub fn verb(self) -> &'static str {
+        match self {
+            Action::Install => "install",
+            Action::Upgrade => "upgrade",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Request {
+    pub action: Action,
+    pub index: usize,
+}
+
+impl Request {
+    pub fn package(self) -> &'static str {
+        CATALOG[self.index].package.unwrap_or_default()
+    }
+
+    pub fn run(self) -> std::io::Result<()> {
+        let winget = locate("winget", &env::var_os("PATH").unwrap_or_default());
+        let winget = winget.ok_or_else(|| std::io::Error::other("winget is not installed"))?;
+        let status = Command::new(winget)
+            .args([self.action.verb(), "--exact", "--id", self.package()])
+            .args(["--source", "winget"])
+            .status()?;
+        match status.success() {
+            true => Ok(()),
+            false => Err(std::io::Error::other(format!("winget: {status}"))),
+        }
+    }
+}
+
 pub enum Report {
     Status(usize, Status),
     Latest(usize, Option<String>),
@@ -36,6 +78,9 @@ pub struct Software {
     pub lookups: usize,
     pub item: usize,
     pub show_missing: bool,
+    pub confirming: Option<Request>,
+    accepted: Option<Request>,
+    path_changed: bool,
     results: Option<Receiver<Report>>,
 }
 
@@ -47,6 +92,9 @@ impl Software {
             lookups: 0,
             item: 0,
             show_missing: false,
+            confirming: None,
+            accepted: None,
+            path_changed: false,
             results: None,
         }
     }
@@ -67,9 +115,11 @@ impl Software {
         self.results = Some(receiver);
         self.latest.fill(None);
         self.lookups = CATALOG.iter().filter(|tool| tool.package.is_some()).count();
-        ask_commands(&sender);
         look_up_latest(&sender);
-        thread::spawn(move || find_apps(&sender));
+        let apps = sender.clone();
+        thread::spawn(move || find_apps(&apps));
+        let path_changed = self.path_changed;
+        thread::spawn(move || ask_commands(&sender, &search_path(path_changed)));
     }
 
     pub fn tick(&mut self) {
@@ -92,8 +142,38 @@ impl Software {
             .filter(|latest| is_newer(latest, installed))
     }
 
+    pub fn rescan_after_install(&mut self) {
+        self.path_changed = true;
+        self.scan();
+    }
+
+    pub fn take_request(&mut self) -> Option<Request> {
+        self.accepted.take()
+    }
+
+    pub fn request_for(&self, index: usize) -> Option<Request> {
+        CATALOG[index].package?;
+        let missing = self.statuses[index] == Status::Missing && self.latest[index].is_some();
+        let action = match (missing, self.update_of(index)) {
+            (true, _) => Action::Install,
+            (false, Some(_)) => Action::Upgrade,
+            (false, None) => return None,
+        };
+        Some(Request { action, index })
+    }
+
     pub fn on_key(&mut self, key: Key) {
+        if let Some(request) = self.confirming.take() {
+            if let Key::Char('y' | 'н') = key {
+                self.accepted = Some(request);
+            }
+            return;
+        }
         match key {
+            Key::Enter | Key::Char(' ') => {
+                let index = self.visible().get(self.item).copied();
+                self.confirming = index.and_then(|index| self.request_for(index));
+            }
             Key::Up | Key::Char('k') => self.step(-1),
             Key::Down | Key::Char('j') => self.step(1),
             Key::Char('m' | 'ь') => {
@@ -129,12 +209,29 @@ impl Software {
     }
 }
 
-fn ask_commands(sender: &Sender<Report>) {
+fn search_path(path_changed: bool) -> OsString {
+    let inherited = env::var_os("PATH").unwrap_or_default();
+    let fresh = path_changed.then(read_registry_path).flatten();
+    let folders = env::split_paths(&inherited).chain(fresh.iter().flat_map(env::split_paths));
+    env::join_paths(folders).unwrap_or(inherited)
+}
+
+fn read_registry_path() -> Option<OsString> {
+    let output = Command::new(win::system32(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", READ_PATH])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).trim().into())
+}
+
+fn ask_commands(sender: &Sender<Report>, path: &OsStr) {
     CATALOG.iter().enumerate().for_each(|(index, tool)| {
         if let Detect::Command(command, arg) = tool.detect {
-            let sender = sender.clone();
+            let (sender, path) = (sender.clone(), path.to_os_string());
             thread::spawn(move || {
-                let status = version_of(command, arg).map_or(Status::Missing, Status::Installed);
+                let status =
+                    version_of(command, arg, &path).map_or(Status::Missing, Status::Installed);
                 let _ = sender.send(Report::Status(index, status));
             });
         }
@@ -175,7 +272,8 @@ fn look_up_latest(sender: &Sender<Report>) {
 }
 
 fn latest_version(package: &str) -> Option<String> {
-    let output = Command::new(locate("winget")?)
+    let path = env::var_os("PATH")?;
+    let output = Command::new(locate("winget", &path)?)
         .args(["show", "--versions", "--exact", "--id", package])
         .args(["--source", "winget", "--disable-interactivity"])
         .stdin(Stdio::null())
@@ -204,9 +302,8 @@ fn is_newer(latest: &str, installed: &str) -> bool {
     latest[..shared] > installed[..shared]
 }
 
-fn locate(command: &str) -> Option<PathBuf> {
-    let path = env::var_os("PATH")?;
-    env::split_paths(&path)
+fn locate(command: &str, path: &OsStr) -> Option<PathBuf> {
+    env::split_paths(path)
         .filter(|folder| folder.is_absolute())
         .flat_map(|folder| {
             EXTENSIONS
@@ -216,8 +313,9 @@ fn locate(command: &str) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
-fn version_of(command: &str, arg: &str) -> Option<String> {
-    let output = Command::new(locate(command)?)
+fn version_of(command: &str, arg: &str, path: &OsStr) -> Option<String> {
+    let output = Command::new(locate(command, path)?)
+        .env("PATH", path)
         .args(arg.split(' '))
         .current_dir(env::temp_dir())
         .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
@@ -312,6 +410,23 @@ mod tests {
         assert!(!is_newer("2.56.1.2", "2.56.1"));
         assert!(!is_newer("9.1", "9.2"));
         assert!(!is_newer("unknown", "1.0"));
+    }
+
+    #[test]
+    fn installs_only_after_confirmation() {
+        let mut software = Software::new();
+        software.statuses.fill(Status::Missing);
+        software.latest[0] = Some("2.0".into());
+        software.show_missing = true;
+        software.on_key(Key::Enter);
+        software.on_key(Key::Esc);
+        assert_eq!(software.take_request(), None);
+
+        software.on_key(Key::Enter);
+        software.on_key(Key::Char('y'));
+        let request = software.take_request().unwrap();
+        assert_eq!(request.action, Action::Install);
+        assert_eq!(request.index, 0);
     }
 
     #[test]
