@@ -25,8 +25,9 @@ To search another folder, pass it as an argument: `dh D:\Projects`. Caches are l
 default locations.
 
 Each row shows the size and the number of days since the project around the folder last changed.
-Folders marked with `!` may not be restorable (a `node_modules` with no lock file can belong to an
-installed program, a `venv` with no requirements file cannot be rebuilt) and are never checked in bulk.
+Folders inside `Windows`, `Program Files` and `ProgramData`, and folders that may not be restorable (a `node_modules` with no lock file can belong to an
+installed program, a `venv` with no requirements file cannot be rebuilt), are marked with `!` and
+are never checked in bulk.
 
 ## Planned
 

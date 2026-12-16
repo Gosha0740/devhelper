@@ -1,5 +1,5 @@
-use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 use crate::scan::{Folder, Group};
 
@@ -40,6 +40,14 @@ const NPM: Proof = Proof::Beside(&["package.json"]);
 const GRADLE: Proof = Proof::Beside(&["build.gradle", "build.gradle.kts"]);
 const DOTNET: Proof = Proof::Beside(&["*.csproj", "*.fsproj", "*.vbproj"]);
 
+const SYSTEM_FOLDERS: [&str; 4] = [
+    "SystemRoot",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramData",
+];
+const SYSTEM_WARNING: &str = "belongs to Windows or an installed program";
+
 const fn venv(folder: &'static str) -> Rule {
     Rule {
         restored_by: PYTHON_MANIFESTS,
@@ -73,9 +81,19 @@ pub fn junk(path: &Path, name: &str) -> Option<Folder> {
         .find(|rule| rule.folder == name && proven(path, &rule.proof))?;
     let restorable = rule.restored_by.is_empty() || beside(path, rule.restored_by);
     Some(Folder {
-        warning: (!restorable).then_some(rule.warning),
+        warning: match is_system(path) {
+            true => Some(SYSTEM_WARNING),
+            false => (!restorable).then_some(rule.warning),
+        },
         ..Folder::new(path.to_path_buf(), rule.group)
     })
+}
+
+fn is_system(path: &Path) -> bool {
+    SYSTEM_FOLDERS
+        .iter()
+        .filter_map(env::var_os)
+        .any(|folder| path.starts_with(PathBuf::from(folder)))
 }
 
 fn proven(path: &Path, proof: &Proof) -> bool {
@@ -144,5 +162,12 @@ mod tests {
                 .is_some()
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn never_trusts_installed_programs() {
+        let programs = PathBuf::from(env::var_os("ProgramFiles").unwrap());
+        let found = junk(&programs.join("app").join("node_modules"), "node_modules");
+        assert_eq!(found.unwrap().warning, Some(SYSTEM_WARNING));
     }
 }
