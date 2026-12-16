@@ -3,9 +3,16 @@
 A Windows toolbox that makes a developer's life easier: one exe, a hand-made TUI, no dependencies.
 It is a Rust rewrite of [NodeCleaner](https://github.com/Gosha0740/NodeCleaner), and much more is planned.
 
+## Cleanup
+
+Finds `node_modules` and Rust `target` folders, shows their sizes and deletes the ones you check.
+Deletion is permanent and asks for confirmation first.
+
+It scans your user folder, skipping `AppData` and folders starting with a dot.
+To scan another folder, pass it as an argument: `dh D:\Projects`.
+
 ## Planned
 
-- Clean up `node_modules` and Rust `target` folders
 - Restore your tools after a system reinstall
 - Keep installed software up to date
 
@@ -27,6 +34,8 @@ and creates the `devhelp` and `dh` commands. They work in a new terminal.
 | ↑↓, j/k           | move         |
 | Enter, →, Tab     | open section |
 | Enter, Space      | check item   |
+| a                 | check all    |
+| d, then y         | delete       |
 | Esc, ←, Tab       | back         |
 | q, Ctrl+C         | quit         |
 

@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
-use crate::app::{App, Focus, SECTIONS};
+use crate::app::{App, CLEANUP, Focus, SECTIONS};
+use crate::cleanup::{Cleanup, State, human_size};
 use crate::update::VERSION;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -89,7 +90,10 @@ pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
         (MIN_WIDTH.., MIN_HEIGHT..) => {
             draw_title(&mut canvas, app);
             draw_menu(&mut canvas, app);
-            draw_panel(&mut canvas, app);
+            match &app.cleanup {
+                Some(cleanup) => draw_cleanup(&mut canvas, cleanup),
+                None => draw_panel(&mut canvas, app),
+            }
             draw_hint(&mut canvas, app);
         }
         _ => {
@@ -108,7 +112,10 @@ fn draw_title(canvas: &mut Canvas, app: &App) {
 
 fn draw_menu(canvas: &mut Canvas, app: &App) {
     let height = canvas.height - 2;
-    let border = border_style(app, Focus::Menu);
+    let border = match app.cleanup {
+        Some(_) => Style::Dim,
+        None => border_style(app, Focus::Menu),
+    };
     canvas.frame(0, 1, MENU_WIDTH, height, "Menu", border);
 
     SECTIONS.iter().enumerate().for_each(|(i, section)| {
@@ -131,15 +138,78 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
     items.enumerate().for_each(|(line, (i, item))| {
         let mark = MARKS[usize::from(app.checked[app.section][i])];
         let selected = app.focus == Focus::Panel && i == app.item;
-        let label = format!("{mark} {item}");
+        let label = match app.section {
+            CLEANUP => format!("Scan for {item}"),
+            _ => format!("{mark} {item}"),
+        };
         canvas.row(MENU_WIDTH + 1, 2 + line, width - 2, &label, selected);
     });
 }
 
+fn draw_cleanup(canvas: &mut Canvas, cleanup: &Cleanup) {
+    let width = canvas.width - MENU_WIDTH;
+    let height = canvas.height - 2;
+    let title = cleanup.kind.title();
+    canvas.frame(MENU_WIDTH, 1, width, height, title, Style::Accent);
+
+    let inner = width - 4;
+    let left = MENU_WIDTH + 2;
+    let root = shorten(&cleanup.root.display().to_string(), inner);
+    canvas.text(left, 2, &root, Style::Dim);
+    canvas.text(left, 3, &summary(cleanup), Style::Accent);
+
+    let visible = height.saturating_sub(4);
+    let first = (cleanup.item + 1).saturating_sub(visible);
+    let rows = cleanup.rows.iter().enumerate().skip(first).take(visible);
+
+    rows.enumerate().for_each(|(line, (i, row))| {
+        let mark = MARKS[usize::from(row.checked)];
+        let size = human_size(row.folder.size);
+        let path = row.folder.path.strip_prefix(&cleanup.root);
+        let path = path.unwrap_or(&row.folder.path).display().to_string();
+        let path = shorten(&path, width.saturating_sub(19));
+        let label = format!("{mark} {size:>9}  {path}");
+        canvas.row(
+            MENU_WIDTH + 1,
+            4 + line,
+            width - 2,
+            &label,
+            i == cleanup.item,
+        );
+    });
+}
+
+fn summary(cleanup: &Cleanup) -> String {
+    let count = cleanup.checked().count();
+    let checked = human_size(cleanup.checked().map(|folder| folder.size).sum());
+    let total = human_size(cleanup.rows.iter().map(|row| row.folder.size).sum());
+    match cleanup.state {
+        State::Scanning(_) => "Scanning...".into(),
+        State::Deleting(_) => "Deleting...".into(),
+        State::Confirming => format!("Delete {count} folders ({checked}) forever? y/n"),
+        State::Listed if count > 0 => format!("Checked: {count}, {checked}"),
+        State::Listed if !cleanup.message.is_empty() => cleanup.message.clone(),
+        State::Listed if cleanup.rows.is_empty() => "Nothing found".into(),
+        State::Listed => format!("Found: {}, {total}", cleanup.rows.len()),
+    }
+}
+
+fn shorten(text: &str, width: usize) -> String {
+    let length = text.chars().count();
+    match length > width {
+        true => {
+            let tail = text.chars().skip(length + 1 - width.max(1));
+            std::iter::once('…').chain(tail).collect()
+        }
+        false => text.to_string(),
+    }
+}
+
 fn draw_hint(canvas: &mut Canvas, app: &App) {
-    let hint = match app.focus {
-        Focus::Menu => "↑↓ move   Enter/→/Tab open   q quit",
-        Focus::Panel => "↑↓ move   Enter/Space check   Esc/←/Tab back   q quit",
+    let hint = match (&app.cleanup, app.focus) {
+        (Some(_), _) => "Space check   a all   d delete   Esc back   q quit",
+        (None, Focus::Menu) => "↑↓ move   Enter/→/Tab open   q quit",
+        (None, Focus::Panel) => "↑↓ move   Enter/Space select   Esc/←/Tab back   q quit",
     };
     canvas.text(1, canvas.height - 1, hint, Style::Dim);
 }

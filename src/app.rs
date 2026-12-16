@@ -1,3 +1,7 @@
+use std::path::PathBuf;
+
+use crate::cleanup::Cleanup;
+use crate::scan::Kind;
 use crate::term::Key;
 
 pub struct Section {
@@ -5,10 +9,12 @@ pub struct Section {
     pub items: &'static [&'static str],
 }
 
+pub const CLEANUP: usize = 0;
+
 pub const SECTIONS: &[Section] = &[
     Section {
         title: "Cleanup",
-        items: &["node_modules folders", "Rust target folders"],
+        items: &[Kind::NodeModules.title(), Kind::RustTarget.title()],
     },
     Section {
         title: "Setup",
@@ -37,10 +43,12 @@ pub struct App {
     pub checked: Vec<Vec<bool>>,
     pub quit: bool,
     pub status: String,
+    pub root: PathBuf,
+    pub cleanup: Option<Cleanup>,
 }
 
 impl App {
-    pub fn new() -> Self {
+    pub fn new(root: PathBuf) -> Self {
         App {
             focus: Focus::Menu,
             section: 0,
@@ -51,10 +59,29 @@ impl App {
                 .collect(),
             quit: false,
             status: String::new(),
+            root,
+            cleanup: None,
+        }
+    }
+
+    pub fn tick(&mut self) {
+        if let Some(cleanup) = &mut self.cleanup {
+            cleanup.tick();
         }
     }
 
     pub fn on_key(&mut self, key: Key) {
+        match &mut self.cleanup {
+            Some(cleanup) => match key {
+                Key::Char('q' | 'й' | '\x03') => self.quit = !cleanup.is_deleting(),
+                Key::Esc | Key::Left | Key::Tab if !cleanup.is_deleting() => self.cleanup = None,
+                _ => cleanup.on_key(key),
+            },
+            None => self.on_section_key(key),
+        }
+    }
+
+    fn on_section_key(&mut self, key: Key) {
         match (self.focus, key) {
             (_, Key::Char('q' | 'й' | '\x03')) => self.quit = true,
             (_, Key::Up | Key::Char('k')) => self.step(-1),
@@ -64,6 +91,10 @@ impl App {
                 self.item = 0;
             }
             (Focus::Panel, Key::Esc | Key::Left | Key::Tab) => self.focus = Focus::Menu,
+            (Focus::Panel, Key::Enter | Key::Char(' ')) if self.section == CLEANUP => {
+                let kind = Kind::ALL[self.item];
+                self.cleanup = Some(Cleanup::new(kind, self.root.clone()));
+            }
             (Focus::Panel, Key::Enter | Key::Char(' ')) => {
                 let mark = &mut self.checked[self.section][self.item];
                 *mark = !*mark;
@@ -88,7 +119,7 @@ mod tests {
 
     #[test]
     fn menu_wraps_around() {
-        let mut app = App::new();
+        let mut app = App::new(PathBuf::new());
         app.on_key(Key::Up);
         assert_eq!(app.section, SECTIONS.len() - 1);
         app.on_key(Key::Down);
@@ -97,13 +128,13 @@ mod tests {
 
     #[test]
     fn open_toggle_and_go_back() {
-        let mut app = App::new();
-        app.on_key(Key::Enter);
+        let mut app = App::new(PathBuf::new());
         app.on_key(Key::Down);
+        app.on_key(Key::Enter);
         app.on_key(Key::Char(' '));
         app.on_key(Key::Esc);
         assert_eq!(app.focus, Focus::Menu);
-        assert!(app.checked[0][1]);
+        assert!(app.checked[1][0]);
         assert!(!app.quit);
         app.on_key(Key::Char('q'));
         assert!(app.quit);
@@ -111,7 +142,7 @@ mod tests {
 
     #[test]
     fn draws_at_any_size() {
-        let mut app = App::new();
+        let mut app = App::new(PathBuf::new());
         app.on_key(Key::Enter);
         for width in 0..90 {
             for height in 0..20 {
