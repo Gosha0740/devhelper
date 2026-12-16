@@ -14,6 +14,13 @@ const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
 const WAIT_TIMEOUT: u32 = 0x102;
 const KEY_EVENT: u16 = 0x0001;
 const SHA256_ALGORITHM: usize = 0x41;
+pub const REG_EXPAND_SZ: u32 = 2;
+const HKEY_CURRENT_USER: usize = 0x8000_0001_u32 as i32 as usize;
+const ANY_STRING_UNEXPANDED: u32 = 0x1000_0006;
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+const HWND_BROADCAST: usize = 0xFFFF;
+const WM_SETTINGCHANGE: u32 = 0x001A;
+const SMTO_ABORTIFHUNG: u32 = 0x0002;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -71,6 +78,40 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegGetValueW(
+        key: usize,
+        subkey: *const u16,
+        name: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut u16,
+        size: *mut u32,
+    ) -> i32;
+    fn RegSetKeyValueW(
+        key: usize,
+        subkey: *const u16,
+        name: *const u16,
+        kind: u32,
+        data: *const u16,
+        size: u32,
+    ) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn SendMessageTimeoutW(
+        window: usize,
+        message: u32,
+        wparam: usize,
+        lparam: *const u16,
+        flags: u32,
+        timeout_ms: u32,
+        result: *mut usize,
+    ) -> isize;
+}
+
 pub fn input_handle() -> Handle {
     Handle(unsafe { GetStdHandle(STD_INPUT_HANDLE) })
 }
@@ -125,6 +166,79 @@ pub fn sha256(data: &[u8]) -> io::Result<String> {
         return Err(io::Error::other(format!("BCryptHash: {status:#x}")));
     }
     Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+pub fn user_variable(name: &str) -> io::Result<Option<(String, u32)>> {
+    let (subkey, name) = (wide("Environment"), wide(name));
+    let mut kind = 0;
+    let mut size = 0;
+    let read = |kind: &mut u32, data: *mut u16, size: &mut u32| unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            name.as_ptr(),
+            ANY_STRING_UNEXPANDED,
+            kind,
+            data,
+            size,
+        )
+    };
+
+    match read(&mut kind, std::ptr::null_mut(), &mut size) {
+        0 => {}
+        ERROR_FILE_NOT_FOUND => return Ok(None),
+        code => return Err(io::Error::from_raw_os_error(code)),
+    }
+    let mut data = vec![0u16; size as usize / 2];
+    match read(&mut kind, data.as_mut_ptr(), &mut size) {
+        0 => {}
+        code => return Err(io::Error::from_raw_os_error(code)),
+    }
+    data.truncate(size as usize / 2);
+    while data.last() == Some(&0) {
+        data.pop();
+    }
+    let value = String::from_utf16(&data).map_err(io::Error::other)?;
+    Ok(Some((value, kind)))
+}
+
+pub fn set_user_variable(name: &str, value: &str, kind: u32) -> io::Result<()> {
+    let (subkey, name, value) = (wide("Environment"), wide(name), wide(value));
+    let size = u32::try_from(value.len() * 2).map_err(io::Error::other)?;
+    let code = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            name.as_ptr(),
+            kind,
+            value.as_ptr(),
+            size,
+        )
+    };
+    match code {
+        0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code)),
+    }
+}
+
+pub fn announce_environment_change() {
+    let environment = wide("Environment");
+    let mut result = 0;
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            environment.as_ptr(),
+            SMTO_ABORTIFHUNG,
+            1000,
+            &mut result,
+        );
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
 }
 
 fn check(ok: i32) -> io::Result<()> {

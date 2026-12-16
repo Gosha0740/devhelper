@@ -1,4 +1,5 @@
 mod app;
+mod install;
 mod term;
 mod ui;
 mod update;
@@ -11,6 +12,7 @@ const TICK_MS: u32 = 200;
 fn main() -> io::Result<()> {
     let terminal = term::Terminal::new()?;
     let mut app = app::App::new();
+    app.status = install::start();
     let updates = update::start();
     let mut screen = String::new();
 
