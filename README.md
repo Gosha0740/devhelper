@@ -5,7 +5,7 @@ It is a Rust rewrite of [NodeCleaner](https://github.com/Gosha0740/NodeCleaner),
 
 ## Cleanup
 
-Finds `node_modules` and Rust `target` folders and deletes the ones you check.
+Finds `node_modules` and Rust `target` folders in one scan and deletes the ones you check.
 The list fills in while scanning, biggest first, with each folder's size and the number of days
 since the project around it last changed.
 

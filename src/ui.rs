@@ -139,7 +139,7 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
         let mark = MARKS[usize::from(app.checked[app.section][i])];
         let selected = app.focus == Focus::Panel && i == app.item;
         let label = match app.section {
-            CLEANUP => format!("Scan for {item}"),
+            CLEANUP => item.to_string(),
             _ => format!("{mark} {item}"),
         };
         canvas.row(MENU_WIDTH + 1, 2 + line, width - 2, &label, selected);
@@ -149,8 +149,7 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
 fn draw_cleanup(canvas: &mut Canvas, cleanup: &Cleanup) {
     let width = canvas.width - MENU_WIDTH;
     let height = canvas.height - 2;
-    let title = cleanup.kind.title();
-    canvas.frame(MENU_WIDTH, 1, width, height, title, Style::Accent);
+    canvas.frame(MENU_WIDTH, 1, width, height, "Cleanup", Style::Accent);
 
     let inner = width - 4;
     let left = MENU_WIDTH + 2;

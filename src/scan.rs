@@ -21,19 +21,11 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 2] = [Kind::NodeModules, Kind::RustTarget];
-
-    pub const fn title(self) -> &'static str {
-        match self {
-            Kind::NodeModules => "node_modules folders",
-            Kind::RustTarget => "Rust target folders",
-        }
-    }
-
-    fn matches(self, folder: &Path, name: &str) -> bool {
-        match self {
-            Kind::NodeModules => name == "node_modules",
-            Kind::RustTarget => name == "target" && folder.with_file_name("Cargo.toml").is_file(),
+    fn of(folder: &Path, name: &str) -> Option<Kind> {
+        match name {
+            "node_modules" => Some(Kind::NodeModules),
+            "target" if folder.with_file_name("Cargo.toml").is_file() => Some(Kind::RustTarget),
+            _ => None,
         }
     }
 
@@ -59,7 +51,7 @@ pub enum Event {
     Done,
 }
 
-pub fn start(root: PathBuf, kind: Kind) -> Receiver<Event> {
+pub fn start(root: PathBuf) -> Receiver<Event> {
     let (events, receiver) = mpsc::channel();
     thread::spawn(move || {
         let (paths, queue) = mpsc::channel();
@@ -68,19 +60,19 @@ pub fn start(root: PathBuf, kind: Kind) -> Receiver<Event> {
         thread::scope(|scope| {
             (0..workers).for_each(|_| {
                 scope.spawn(|| {
-                    iter::from_fn(|| queue.lock().ok()?.recv().ok()).for_each(|path| {
+                    iter::from_fn(|| queue.lock().ok()?.recv().ok()).for_each(|(path, kind)| {
                         let _ = events.send(Event::Found(describe(path, kind)));
                     });
                 });
             });
-            walk(&root, kind, &events, paths);
+            walk(&root, &events, paths);
         });
         let _ = events.send(Event::Done);
     });
     receiver
 }
 
-fn walk(root: &Path, kind: Kind, events: &Sender<Event>, found: Sender<PathBuf>) {
+fn walk(root: &Path, events: &Sender<Event>, found: Sender<(PathBuf, Kind)>) {
     let mut pending = vec![root.to_path_buf()];
     let mut visited = 0;
     while let Some(parent) = pending.pop() {
@@ -89,8 +81,8 @@ fn walk(root: &Path, kind: Kind, events: &Sender<Event>, found: Sender<PathBuf>)
             return;
         }
         for (path, name) in subfolders(&parent) {
-            if kind.matches(&path, &name) {
-                let _ = found.send(path);
+            if let Some(kind) = Kind::of(&path, &name) {
+                let _ = found.send((path, kind));
             } else if !is_skipped(&name) {
                 pending.push(path);
             }
@@ -178,8 +170,8 @@ pub mod tests {
         root
     }
 
-    fn find(root: &Path, kind: Kind) -> Vec<Folder> {
-        let mut folders: Vec<Folder> = start(root.to_path_buf(), kind)
+    fn find(root: &Path) -> Vec<Folder> {
+        let mut folders: Vec<Folder> = start(root.to_path_buf())
             .iter()
             .filter_map(|event| match event {
                 Event::Found(folder) => Some(folder),
@@ -193,20 +185,17 @@ pub mod tests {
     #[test]
     fn finds_only_what_is_safe_to_delete() {
         let root = sample("find");
-        let modules = find(&root, Kind::NodeModules);
-        assert_eq!(modules.len(), 2);
-        assert_eq!(modules[0].path, root.join("program").join("node_modules"));
-        assert!(modules[0].risky);
-        assert_eq!(modules[0].modified, None);
-        assert_eq!(modules[1].path, root.join("web").join("node_modules"));
-        assert!(!modules[1].risky);
-        assert!(modules[1].modified.is_some());
-        assert_eq!(modules[1].size, 4);
-
-        let targets = find(&root, Kind::RustTarget);
-        assert_eq!(targets.len(), 1);
-        assert_eq!(targets[0].path, root.join("tool").join("target"));
-        assert!(!targets[0].risky);
+        let found = find(&root);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].path, root.join("program").join("node_modules"));
+        assert!(found[0].risky);
+        assert_eq!(found[0].modified, None);
+        assert_eq!(found[1].path, root.join("tool").join("target"));
+        assert!(!found[1].risky);
+        assert_eq!(found[2].path, root.join("web").join("node_modules"));
+        assert!(!found[2].risky);
+        assert!(found[2].modified.is_some());
+        assert_eq!(found[2].size, 4);
         fs::remove_dir_all(root).unwrap();
     }
 }

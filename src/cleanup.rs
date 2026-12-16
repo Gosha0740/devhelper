@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use std::{fs, thread};
 
-use crate::scan::{self, Event, Folder, Kind};
+use crate::scan::{self, Event, Folder};
 use crate::term::Key;
 
 pub const OLD_DAYS: u64 = 30;
@@ -21,7 +21,6 @@ pub enum State {
 }
 
 pub struct Cleanup {
-    pub kind: Kind,
     pub root: PathBuf,
     pub state: State,
     pub rows: Vec<Row>,
@@ -31,10 +30,9 @@ pub struct Cleanup {
 }
 
 impl Cleanup {
-    pub fn new(kind: Kind, root: PathBuf) -> Self {
-        let state = State::Scanning(scan::start(root.clone(), kind));
+    pub fn new(root: PathBuf) -> Self {
+        let state = State::Scanning(scan::start(root.clone()));
         Cleanup {
-            kind,
             root,
             state,
             rows: Vec::new(),
@@ -203,7 +201,7 @@ mod tests {
     fn deletes_only_after_confirmation() {
         let root = sample("delete");
         let modules = root.join("web").join("node_modules");
-        let mut cleanup = Cleanup::new(Kind::NodeModules, root.clone());
+        let mut cleanup = Cleanup::new(root.clone());
         wait(&mut cleanup);
 
         cleanup.on_key(Key::Char('a'));
@@ -216,8 +214,9 @@ mod tests {
         wait(&mut cleanup);
         assert!(!modules.exists());
         assert!(root.join("program").join("node_modules").exists());
+        assert!(!root.join("tool").join("target").exists());
         assert_eq!(cleanup.rows.len(), 1);
-        assert_eq!(cleanup.message, "Freed 4 B");
+        assert_eq!(cleanup.message, "Freed 8 B");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -230,7 +229,7 @@ mod tests {
             .open(root.join("web").join("package-lock.json"))
             .and_then(|file| file.set_modified(month_ago))
             .unwrap();
-        let mut cleanup = Cleanup::new(Kind::NodeModules, root.clone());
+        let mut cleanup = Cleanup::new(root.clone());
         wait(&mut cleanup);
 
         cleanup.on_key(Key::Char('o'));

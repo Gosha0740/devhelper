@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
 use crate::cleanup::Cleanup;
-use crate::scan::Kind;
 use crate::term::Key;
 
 pub struct Section {
@@ -14,7 +13,7 @@ pub const CLEANUP: usize = 0;
 pub const SECTIONS: &[Section] = &[
     Section {
         title: "Cleanup",
-        items: &[Kind::NodeModules.title(), Kind::RustTarget.title()],
+        items: &["Scan for node_modules and target"],
     },
     Section {
         title: "Setup",
@@ -92,8 +91,7 @@ impl App {
             }
             (Focus::Panel, Key::Esc | Key::Left | Key::Tab) => self.focus = Focus::Menu,
             (Focus::Panel, Key::Enter | Key::Char(' ')) if self.section == CLEANUP => {
-                let kind = Kind::ALL[self.item];
-                self.cleanup = Some(Cleanup::new(kind, self.root.clone()));
+                self.cleanup = Some(Cleanup::new(self.root.clone()));
             }
             (Focus::Panel, Key::Enter | Key::Char(' ')) => {
                 let mark = &mut self.checked[self.section][self.item];
