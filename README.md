@@ -5,16 +5,18 @@ It is a Rust rewrite of [NodeCleaner](https://github.com/Gosha0740/NodeCleaner),
 
 ## Cleanup
 
-Finds `node_modules` and Rust `target` folders in one scan and deletes the ones you check.
-The list fills in while scanning, biggest first, with each folder's size and the number of days
-since the project around it last changed.
-
-A `node_modules` with no lock file next to it may belong to an installed program. It is marked
-with `!` and is never checked in bulk.
+The scan starts as soon as the app does. It finds `node_modules`, Rust `target` folders and
+package manager caches (npm, Yarn, pnpm, Bun, Deno, Cargo, pip, uv, Poetry, Go, Gradle, Maven,
+NuGet, Composer), groups them by language and deletes the ones you check.
 Deletion is permanent and asks for confirmation first.
 
-It scans your user folder, skipping `AppData` and folders starting with a dot.
-To scan another folder, pass it as an argument: `dh D:\Projects`.
+Projects are searched in your user folder, skipping `AppData` and folders starting with a dot.
+To search another folder, pass it as an argument: `dh D:\Projects`. Caches are looked up in their
+default locations.
+
+Each row shows the size and the number of days since the project around the folder last changed.
+Folders marked with `!` may not be restorable (a `node_modules` with no lock file can belong to an
+installed program) and are never checked in bulk.
 
 ## Planned
 
@@ -40,6 +42,8 @@ and creates the `devhelp` and `dh` commands. They work in a new terminal.
 | Enter, →, Tab     | open section |
 | Enter, Space      | check item   |
 | a                 | check all    |
+| g                 | check group  |
+| r                 | rescan       |
 | o                 | check old    |
 | d, then y         | delete       |
 | Esc, ←, Tab       | back         |

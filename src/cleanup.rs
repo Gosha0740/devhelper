@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -22,6 +23,7 @@ pub enum State {
 
 pub struct Cleanup {
     pub root: PathBuf,
+    caches: Vec<Folder>,
     pub state: State,
     pub rows: Vec<Row>,
     pub item: usize,
@@ -30,10 +32,11 @@ pub struct Cleanup {
 }
 
 impl Cleanup {
-    pub fn new(root: PathBuf) -> Self {
-        let state = State::Scanning(scan::start(root.clone()));
+    pub fn new(root: PathBuf, caches: Vec<Folder>) -> Self {
+        let state = State::Scanning(scan::start(root.clone(), caches.clone()));
         Cleanup {
             root,
+            caches,
             state,
             rows: Vec::new(),
             item: 0,
@@ -51,17 +54,19 @@ impl Cleanup {
                     row.checked = !row.checked;
                 }
             }
-            (State::Listed, Key::Char('a' | 'ф')) => {
-                let all = self.safe_rows().all(|row| row.checked);
-                match all {
-                    true => self.rows.iter_mut().for_each(|row| row.checked = false),
-                    false => self.safe_rows().for_each(|row| row.checked = true),
+            (State::Listed, Key::Char('a' | 'ф')) => self.toggle(|_| true),
+            (State::Listed, Key::Char('g' | 'п')) => {
+                if let Some(group) = self.rows.get(self.item).map(|row| row.folder.group) {
+                    self.toggle(|folder| folder.group == group);
                 }
+            }
+            (State::Listed, Key::Char('r' | 'к')) => {
+                *self = Cleanup::new(self.root.clone(), std::mem::take(&mut self.caches));
             }
             (State::Listed, Key::Char('o' | 'щ')) => {
                 self.rows.iter_mut().for_each(|row| {
                     let old = age_days(&row.folder).is_some_and(|days| days >= OLD_DAYS);
-                    row.checked = old && !row.folder.risky;
+                    row.checked = old && row.folder.warning.is_none();
                 });
             }
             (State::Listed, Key::Char('d' | 'в')) if self.checked().next().is_some() => {
@@ -97,9 +102,10 @@ impl Cleanup {
     }
 
     fn insert(&mut self, folder: Folder) {
+        let order = |folder: &Folder| (folder.group, Reverse(folder.size));
         let position = self
             .rows
-            .partition_point(|row| row.folder.size >= folder.size);
+            .partition_point(|row| order(&row.folder) <= order(&folder));
         if self.item > 0 && position <= self.item {
             self.item += 1;
         }
@@ -112,8 +118,18 @@ impl Cleanup {
         );
     }
 
-    fn safe_rows(&mut self) -> impl Iterator<Item = &mut Row> {
-        self.rows.iter_mut().filter(|row| !row.folder.risky)
+    fn toggle(&mut self, wanted: impl Fn(&Folder) -> bool) {
+        let safe = |folder: &Folder| folder.warning.is_none() && wanted(folder);
+        let all = self
+            .rows
+            .iter()
+            .filter(|row| safe(&row.folder))
+            .all(|row| row.checked);
+        self.rows.iter_mut().for_each(|row| match all {
+            true if wanted(&row.folder) => row.checked = false,
+            false if safe(&row.folder) => row.checked = true,
+            _ => {}
+        });
     }
 
     pub fn is_deleting(&self) -> bool {
@@ -201,7 +217,7 @@ mod tests {
     fn deletes_only_after_confirmation() {
         let root = sample("delete");
         let modules = root.join("web").join("node_modules");
-        let mut cleanup = Cleanup::new(root.clone());
+        let mut cleanup = Cleanup::new(root.clone(), Vec::new());
         wait(&mut cleanup);
 
         cleanup.on_key(Key::Char('a'));
@@ -215,7 +231,7 @@ mod tests {
         assert!(!modules.exists());
         assert!(root.join("program").join("node_modules").exists());
         assert!(!root.join("tool").join("target").exists());
-        assert_eq!(cleanup.rows.len(), 1);
+        assert_eq!(cleanup.rows.len(), 2);
         assert_eq!(cleanup.message, "Freed 8 B");
         fs::remove_dir_all(root).unwrap();
     }
@@ -229,7 +245,7 @@ mod tests {
             .open(root.join("web").join("package-lock.json"))
             .and_then(|file| file.set_modified(month_ago))
             .unwrap();
-        let mut cleanup = Cleanup::new(root.clone());
+        let mut cleanup = Cleanup::new(root.clone(), Vec::new());
         wait(&mut cleanup);
 
         cleanup.on_key(Key::Char('o'));

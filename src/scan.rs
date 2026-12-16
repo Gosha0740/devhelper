@@ -13,36 +13,52 @@ const LOCK_FILES: [&str; 6] = [
     "bun.lockb",
 ];
 const PROGRESS_STEP: usize = 100;
+const NO_LOCK_WARNING: &str = "no lock file: may be part of a program";
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind {
-    NodeModules,
-    RustTarget,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Group {
+    Node,
+    Rust,
+    Python,
+    Go,
+    Java,
+    DotNet,
+    Php,
 }
 
-impl Kind {
-    fn of(folder: &Path, name: &str) -> Option<Kind> {
-        match name {
-            "node_modules" => Some(Kind::NodeModules),
-            "target" if folder.with_file_name("Cargo.toml").is_file() => Some(Kind::RustTarget),
-            _ => None,
+impl Group {
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Node => "Node.js",
+            Group::Rust => "Rust",
+            Group::Python => "Python",
+            Group::Go => "Go",
+            Group::Java => "Java",
+            Group::DotNet => ".NET",
+            Group::Php => "PHP",
         }
     }
-
-    fn is_risky(self, folder: &Path) -> bool {
-        self == Kind::NodeModules
-            && !LOCK_FILES
-                .iter()
-                .any(|lock| folder.with_file_name(lock).is_file())
-    }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Folder {
     pub path: PathBuf,
+    pub group: Group,
     pub size: u64,
     pub modified: Option<SystemTime>,
-    pub risky: bool,
+    pub warning: Option<&'static str>,
+}
+
+impl Folder {
+    pub fn new(path: PathBuf, group: Group) -> Self {
+        Folder {
+            path,
+            group,
+            size: 0,
+            modified: None,
+            warning: None,
+        }
+    }
 }
 
 pub enum Event {
@@ -51,28 +67,40 @@ pub enum Event {
     Done,
 }
 
-pub fn start(root: PathBuf) -> Receiver<Event> {
+struct Job {
+    folder: Folder,
+    project: Option<PathBuf>,
+}
+
+pub fn start(root: PathBuf, caches: Vec<Folder>) -> Receiver<Event> {
     let (events, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let (paths, queue) = mpsc::channel();
+        let (jobs, queue) = mpsc::channel::<Job>();
         let queue = Mutex::new(queue);
         let workers = thread::available_parallelism().map_or(1, usize::from);
         thread::scope(|scope| {
             (0..workers).for_each(|_| {
                 scope.spawn(|| {
-                    iter::from_fn(|| queue.lock().ok()?.recv().ok()).for_each(|(path, kind)| {
-                        let _ = events.send(Event::Found(describe(path, kind)));
+                    iter::from_fn(|| queue.lock().ok()?.recv().ok()).for_each(|job| {
+                        let _ = events.send(Event::Found(measure(job)));
                     });
                 });
             });
-            walk(&root, &events, paths);
+            caches.iter().for_each(|cache| {
+                let folder = cache.clone();
+                let _ = jobs.send(Job {
+                    folder,
+                    project: None,
+                });
+            });
+            walk(&root, &caches, &events, jobs);
         });
         let _ = events.send(Event::Done);
     });
     receiver
 }
 
-fn walk(root: &Path, events: &Sender<Event>, found: Sender<(PathBuf, Kind)>) {
+fn walk(root: &Path, caches: &[Folder], events: &Sender<Event>, jobs: Sender<Job>) {
     let mut pending = vec![root.to_path_buf()];
     let mut visited = 0;
     while let Some(parent) = pending.pop() {
@@ -81,8 +109,12 @@ fn walk(root: &Path, events: &Sender<Event>, found: Sender<(PathBuf, Kind)>) {
             return;
         }
         for (path, name) in subfolders(&parent) {
-            if let Some(kind) = Kind::of(&path, &name) {
-                let _ = found.send((path, kind));
+            if caches.iter().any(|cache| cache.path == path) {
+                continue;
+            }
+            if let Some(folder) = junk(&path, &name) {
+                let project = Some(parent.clone());
+                let _ = jobs.send(Job { folder, project });
             } else if !is_skipped(&name) {
                 pending.push(path);
             }
@@ -90,12 +122,29 @@ fn walk(root: &Path, events: &Sender<Event>, found: Sender<(PathBuf, Kind)>) {
     }
 }
 
-fn describe(path: PathBuf, kind: Kind) -> Folder {
+fn junk(path: &Path, name: &str) -> Option<Folder> {
+    match name {
+        "node_modules" => {
+            let locked = LOCK_FILES
+                .iter()
+                .any(|lock| path.with_file_name(lock).is_file());
+            Some(Folder {
+                warning: (!locked).then_some(NO_LOCK_WARNING),
+                ..Folder::new(path.to_path_buf(), Group::Node)
+            })
+        }
+        "target" if path.with_file_name("Cargo.toml").is_file() => {
+            Some(Folder::new(path.to_path_buf(), Group::Rust))
+        }
+        _ => None,
+    }
+}
+
+fn measure(Job { folder, project }: Job) -> Folder {
     Folder {
-        size: size(&path),
-        modified: path.parent().and_then(last_change),
-        risky: kind.is_risky(&path),
-        path,
+        size: size(&folder.path),
+        modified: project.as_deref().and_then(last_change),
+        ..folder
     }
 }
 
@@ -161,6 +210,7 @@ pub mod tests {
             "program/node_modules/e.js",
             ".cache/node_modules/c.js",
             "AppData/node_modules/d.js",
+            "go/pkg/node_modules/f.js",
         ];
         files.iter().for_each(|file| {
             let path = root.join(file);
@@ -170,8 +220,8 @@ pub mod tests {
         root
     }
 
-    fn find(root: &Path) -> Vec<Folder> {
-        let mut folders: Vec<Folder> = start(root.to_path_buf())
+    fn find(root: &Path, caches: Vec<Folder>) -> Vec<Folder> {
+        let mut folders: Vec<Folder> = start(root.to_path_buf(), caches)
             .iter()
             .filter_map(|event| match event {
                 Event::Found(folder) => Some(folder),
@@ -185,15 +235,17 @@ pub mod tests {
     #[test]
     fn finds_only_what_is_safe_to_delete() {
         let root = sample("find");
-        let found = find(&root);
-        assert_eq!(found.len(), 3);
+        let cache = Folder::new(root.join("go"), Group::Go);
+        let found = find(&root, vec![cache]);
+        assert_eq!(found.len(), 4);
+        let found: Vec<&Folder> = found.iter().filter(|f| f.group != Group::Go).collect();
         assert_eq!(found[0].path, root.join("program").join("node_modules"));
-        assert!(found[0].risky);
+        assert!(found[0].warning.is_some());
         assert_eq!(found[0].modified, None);
         assert_eq!(found[1].path, root.join("tool").join("target"));
-        assert!(!found[1].risky);
+        assert_eq!(found[1].warning, None);
         assert_eq!(found[2].path, root.join("web").join("node_modules"));
-        assert!(!found[2].risky);
+        assert_eq!(found[2].warning, None);
         assert!(found[2].modified.is_some());
         assert_eq!(found[2].size, 4);
         fs::remove_dir_all(root).unwrap();

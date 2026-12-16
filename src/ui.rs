@@ -1,7 +1,8 @@
 use std::fmt::Write;
 
 use crate::app::{App, CLEANUP, Focus, SECTIONS};
-use crate::cleanup::{Cleanup, OLD_DAYS, State, age_days, human_size};
+use crate::cleanup::{Cleanup, Row, State, age_days, human_size};
+use crate::scan::Group;
 use crate::update::VERSION;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -90,9 +91,9 @@ pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
         (MIN_WIDTH.., MIN_HEIGHT..) => {
             draw_title(&mut canvas, app);
             draw_menu(&mut canvas, app);
-            match &app.cleanup {
-                Some(cleanup) => draw_cleanup(&mut canvas, cleanup),
-                None => draw_panel(&mut canvas, app),
+            match app.section {
+                CLEANUP => draw_cleanup(&mut canvas, app),
+                _ => draw_panel(&mut canvas, app),
             }
             draw_hint(&mut canvas, app);
         }
@@ -112,10 +113,7 @@ fn draw_title(canvas: &mut Canvas, app: &App) {
 
 fn draw_menu(canvas: &mut Canvas, app: &App) {
     let height = canvas.height - 2;
-    let border = match app.cleanup {
-        Some(_) => Style::Dim,
-        None => border_style(app, Focus::Menu),
-    };
+    let border = border_style(app, Focus::Menu);
     canvas.frame(0, 1, MENU_WIDTH, height, "Menu", border);
 
     SECTIONS.iter().enumerate().for_each(|(i, section)| {
@@ -138,18 +136,22 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
     items.enumerate().for_each(|(line, (i, item))| {
         let mark = MARKS[usize::from(app.checked[app.section][i])];
         let selected = app.focus == Focus::Panel && i == app.item;
-        let label = match app.section {
-            CLEANUP => item.to_string(),
-            _ => format!("{mark} {item}"),
-        };
+        let label = format!("{mark} {item}");
         canvas.row(MENU_WIDTH + 1, 2 + line, width - 2, &label, selected);
     });
 }
 
-fn draw_cleanup(canvas: &mut Canvas, cleanup: &Cleanup) {
+enum Line<'a> {
+    Header(Group),
+    Item(usize, &'a Row),
+}
+
+fn draw_cleanup(canvas: &mut Canvas, app: &App) {
+    let cleanup = &app.cleanup;
     let width = canvas.width - MENU_WIDTH;
     let height = canvas.height - 2;
-    canvas.frame(MENU_WIDTH, 1, width, height, "Cleanup", Style::Accent);
+    let border = border_style(app, Focus::Panel);
+    canvas.frame(MENU_WIDTH, 1, width, height, "Cleanup", border);
 
     let inner = width - 4;
     let left = MENU_WIDTH + 2;
@@ -157,37 +159,67 @@ fn draw_cleanup(canvas: &mut Canvas, cleanup: &Cleanup) {
     canvas.text(left, 2, &root, Style::Dim);
     canvas.text(left, 3, &summary(cleanup), Style::Accent);
 
+    let lines = grouped(cleanup);
+    let current = lines
+        .iter()
+        .position(|line| matches!(line, Line::Item(i, _) if *i == cleanup.item));
     let visible = height.saturating_sub(4);
-    let first = (cleanup.item + 1).saturating_sub(visible);
-    let rows = cleanup.rows.iter().enumerate().skip(first).take(visible);
+    let first = current.map_or(0, |current| (current + 1).saturating_sub(visible));
 
-    rows.enumerate().for_each(|(line, (i, row))| {
-        let mark = MARKS[usize::from(row.checked)];
-        let size = human_size(row.folder.size);
-        let path = row.folder.path.strip_prefix(&cleanup.root);
-        let path = path.unwrap_or(&row.folder.path).display().to_string();
-        let path = shorten(&path, width.saturating_sub(26));
-        let age = age_days(&row.folder).map_or("-".into(), |days| format!("{days}d"));
-        let risk = [' ', '!'][usize::from(row.folder.risky)];
-        let label = format!("{mark} {size:>9} {age:>5} {risk} {path}");
-        canvas.row(
-            MENU_WIDTH + 1,
-            4 + line,
-            width - 2,
-            &label,
-            i == cleanup.item,
-        );
+    let shown = lines.iter().skip(first).take(visible).enumerate();
+    shown.for_each(|(y, line)| match line {
+        Line::Header(group) => {
+            canvas.text(left, 4 + y, &header(cleanup, *group), Style::Accent);
+        }
+        Line::Item(i, row) => {
+            let selected = app.focus == Focus::Panel && *i == cleanup.item;
+            let label = row_label(cleanup, row, width.saturating_sub(26));
+            canvas.row(MENU_WIDTH + 1, 4 + y, width - 2, &label, selected);
+        }
     });
+}
+
+fn grouped(cleanup: &Cleanup) -> Vec<Line<'_>> {
+    let mut lines = Vec::new();
+    let mut last = None;
+    cleanup.rows.iter().enumerate().for_each(|(i, row)| {
+        if last.replace(row.folder.group) != Some(row.folder.group) {
+            lines.push(Line::Header(row.folder.group));
+        }
+        lines.push(Line::Item(i, row));
+    });
+    lines
+}
+
+fn header(cleanup: &Cleanup, group: Group) -> String {
+    let size = cleanup
+        .rows
+        .iter()
+        .filter(|row| row.folder.group == group)
+        .map(|row| row.folder.size)
+        .sum();
+    format!("{}  {}", group.title(), human_size(size))
+}
+
+fn row_label(cleanup: &Cleanup, row: &Row, path_width: usize) -> String {
+    let mark = MARKS[usize::from(row.checked)];
+    let size = human_size(row.folder.size);
+    let path = row.folder.path.strip_prefix(&cleanup.root);
+    let path = path.unwrap_or(&row.folder.path).display().to_string();
+    let path = shorten(&path, path_width);
+    let age = age_days(&row.folder).map_or("-".into(), |days| format!("{days}d"));
+    let risk = [' ', '!'][usize::from(row.folder.warning.is_some())];
+    format!("{mark} {size:>9} {age:>5} {risk} {path}")
 }
 
 fn summary(cleanup: &Cleanup) -> String {
     let count = cleanup.checked().count();
     let checked = human_size(cleanup.checked().map(|folder| folder.size).sum());
     let total = human_size(cleanup.rows.iter().map(|row| row.folder.size).sum());
-    let risky = cleanup
+    let warning = cleanup
         .rows
         .get(cleanup.item)
-        .is_some_and(|row| row.folder.risky);
+        .and_then(|row| row.folder.warning);
     match cleanup.state {
         State::Scanning(_) => format!(
             "Scanning... {} folders seen, found {}, {total}",
@@ -196,8 +228,8 @@ fn summary(cleanup: &Cleanup) -> String {
         ),
         State::Deleting(_) => "Deleting...".into(),
         State::Confirming => format!("Delete {count} folders ({checked}) forever? y/n"),
-        State::Listed if risky => "! no lock file: may be part of a program".into(),
         State::Listed if count > 0 => format!("Checked: {count}, {checked}"),
+        State::Listed if warning.is_some() => format!("! {}", warning.unwrap_or_default()),
         State::Listed if !cleanup.message.is_empty() => cleanup.message.clone(),
         State::Listed if cleanup.rows.is_empty() => "Nothing found".into(),
         State::Listed => format!("Found: {}, {total}", cleanup.rows.len()),
@@ -216,10 +248,10 @@ fn shorten(text: &str, width: usize) -> String {
 }
 
 fn draw_hint(canvas: &mut Canvas, app: &App) {
-    let hint: &str = match (&app.cleanup, app.focus) {
-        (Some(_), _) => &format!("Space check  a all  o older {OLD_DAYS}d  d delete  Esc back"),
-        (None, Focus::Menu) => "↑↓ move   Enter/→/Tab open   q quit",
-        (None, Focus::Panel) => "↑↓ move   Enter/Space select   Esc/←/Tab back   q quit",
+    let hint = match (app.focus, app.section) {
+        (Focus::Menu, _) => "↑↓ move   Enter/→/Tab open   q quit",
+        (Focus::Panel, CLEANUP) => "Space check  a all  g group  o old  d delete  r rescan  Esc",
+        (Focus::Panel, _) => "↑↓ move   Enter/Space check   Esc/←/Tab back   q quit",
     };
     canvas.text(1, canvas.height - 1, hint, Style::Dim);
 }
