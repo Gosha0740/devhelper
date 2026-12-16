@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Какую часть версии поднять
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      BUMP: ${{ inputs.bump }}
+      GH_TOKEN: ${{ github.token }}
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Влить dev в master
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit origin/dev
+
+      - name: Версия
+        id: version
+        run: |
+          current=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if git rev-parse -q --verify "refs/tags/v$current" >/dev/null; then
+            if [ "$(git rev-list -n 1 "v$current")" = "$(git rev-parse HEAD)" ]; then
+              echo "::error::После v$current нет новых коммитов"
+              exit 1
+            fi
+            IFS=. read -r major minor patch <<< "$current"
+            case "$BUMP" in
+              major) version="$((major + 1)).0.0" ;;
+              minor) version="$major.$((minor + 1)).0" ;;
+              *)     version="$major.$minor.$((patch + 1))" ;;
+            esac
+            sed -i "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml
+            cargo update --workspace --offline
+          else
+            version=$current
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Тесты и сборка
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+          mkdir dist
+          cp target/release/devhelper.exe dist/
+          cd dist
+          sha256sum devhelper.exe | sed 's/\*//' > SHA256SUMS
+
+      - name: Коммит, тег и релиз
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git diff --quiet || git commit -am "release: $TAG"
+          git tag "$TAG"
+          git push --atomic origin HEAD:master HEAD:dev "refs/tags/$TAG"
+          gh release create "$TAG" dist/devhelper.exe dist/SHA256SUMS --title "$TAG" --generate-notes --verify-tag
