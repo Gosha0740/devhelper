@@ -60,6 +60,14 @@ impl Drop for Terminal {
     }
 }
 
+pub fn enable_colors() {
+    let output = win::output_handle();
+    if let Ok(mode) = win::console_mode(output) {
+        let colors = win::ENABLE_PROCESSED_OUTPUT | win::ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+        let _ = win::set_console_mode(output, mode | colors);
+    }
+}
+
 pub fn write(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
     out.write_all(text.as_bytes())?;

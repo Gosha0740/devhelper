@@ -20,7 +20,7 @@ pub enum Style {
 }
 
 impl Style {
-    fn ansi(self) -> &'static str {
+    pub fn ansi(self) -> &'static str {
         match self {
             Style::Normal => "\x1b[0m",
             Style::Accent => "\x1b[0;1;38;5;208m",
