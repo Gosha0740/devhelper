@@ -23,15 +23,14 @@ if (($path -split ';' | ForEach-Object TrimEnd '\') -notcontains $folder) {
 
 pub fn message() -> Option<String> {
     match install() {
-        Ok(added) => {
-            added.then(|| "Команды devhelp и dh добавлены, откройте новый терминал".into())
-        }
-        Err(error) => Some(format!("Не удалось добавить команды: {error}")),
+        Ok(added) => added.then(|| "Added the devhelp and dh commands, open a new terminal".into()),
+        Err(error) => Some(format!("Could not add the commands: {error}")),
     }
 }
 
 fn install() -> io::Result<bool> {
-    let local = env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("нет LOCALAPPDATA"))?;
+    let local =
+        env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
     let folder = Path::new(&local).join("devhelper");
     fs::create_dir_all(&folder)?;
 
@@ -56,6 +55,6 @@ fn add_to_path(folder: &Path) -> io::Result<bool> {
         .output()?;
     match output.status.success() {
         true => Ok(output.stdout.starts_with(b"added")),
-        false => Err(io::Error::other("PowerShell не смог изменить PATH")),
+        false => Err(io::Error::other("PowerShell could not change PATH")),
     }
 }

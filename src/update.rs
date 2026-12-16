@@ -11,8 +11,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn message() -> Option<String> {
     match run() {
-        Ok(tag) => tag.map(|tag| format!("Обновлено до {tag}, перезапустите программу")),
-        Err(error) => Some(format!("Не удалось обновиться: {error}")),
+        Ok(tag) => tag.map(|tag| format!("Updated to {tag}, restart to apply")),
+        Err(error) => Some(format!("Update failed: {error}")),
     }
 }
 
@@ -35,7 +35,7 @@ fn install(tag: &str, exe: &Path, new: &Path, old: &Path) -> io::Result<()> {
     let base = format!("{REPO}/releases/download/{tag}");
     let sums = curl(&["--location", &format!("{base}/{SUMS}")])?;
     let expected = find_hash(&String::from_utf8_lossy(&sums), ASSET)
-        .ok_or_else(|| io::Error::other("в релизе нет контрольной суммы"))?;
+        .ok_or_else(|| io::Error::other("release has no checksum"))?;
 
     curl(&[
         "--location".as_ref(),
@@ -45,7 +45,7 @@ fn install(tag: &str, exe: &Path, new: &Path, old: &Path) -> io::Result<()> {
     ])?;
     (sha256::hex(&fs::read(new)?) == expected)
         .then_some(())
-        .ok_or_else(|| io::Error::other("контрольная сумма не совпала"))?;
+        .ok_or_else(|| io::Error::other("checksum mismatch"))?;
 
     fs::rename(exe, old)?;
     fs::rename(new, exe).inspect_err(|_| {
@@ -101,7 +101,7 @@ mod tests {
         assert!(is_newer("v1.0.0", "0.9.9"));
         assert!(!is_newer("v0.1.0", "0.1.0"));
         assert!(!is_newer("v1.0", "0.1.0"));
-        assert!(!is_newer("мусор", "0.1.0"));
+        assert!(!is_newer("junk", "0.1.0"));
     }
 
     #[test]

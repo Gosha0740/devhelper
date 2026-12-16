@@ -7,16 +7,20 @@ pub struct Section {
 
 pub const SECTIONS: &[Section] = &[
     Section {
-        title: "Проекты",
-        items: &["Пример проекта 1", "Пример проекта 2"],
+        title: "Cleanup",
+        items: &["node_modules folders", "Rust target folders"],
     },
     Section {
-        title: "Инструменты",
-        items: &["Инструмент A", "Инструмент B", "Инструмент C"],
+        title: "Setup",
+        items: &["Restore tools after a system reinstall"],
     },
     Section {
-        title: "Настройки",
-        items: &["Опция 1", "Опция 2"],
+        title: "Updates",
+        items: &["Update installed software"],
+    },
+    Section {
+        title: "Settings",
+        items: &["Nothing here yet"],
     },
 ];
 

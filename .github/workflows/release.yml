@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Какую часть версии поднять
+        description: Which part of the version to bump
         type: choice
         options: [patch, minor, major]
         default: patch
@@ -30,19 +30,19 @@ jobs:
           ref: master
           fetch-depth: 0
 
-      - name: Влить dev в master
+      - name: Merge dev into master
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git merge --no-edit origin/dev
 
-      - name: Версия
+      - name: Version
         id: version
         run: |
           current=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if git rev-parse -q --verify "refs/tags/v$current" >/dev/null; then
             if [ "$(git rev-list -n 1 "v$current")" = "$(git rev-parse HEAD)" ]; then
-              echo "::error::После v$current нет новых коммитов"
+              echo "::error::No new commits since v$current"
               exit 1
             fi
             IFS=. read -r major minor patch <<< "$current"
@@ -58,7 +58,7 @@ jobs:
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
-      - name: Тесты и сборка
+      - name: Test and build
         run: |
           cargo test --locked
           cargo build --release --locked
@@ -67,7 +67,7 @@ jobs:
           cd dist
           sha256sum devhelper.exe | sed 's/\*//' > SHA256SUMS
 
-      - name: Коммит, тег и релиз
+      - name: Commit, tag and release
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |

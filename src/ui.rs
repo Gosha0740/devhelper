@@ -93,8 +93,8 @@ pub fn draw(app: &App, width: usize, height: usize) -> Canvas {
             draw_hint(&mut canvas, app);
         }
         _ => {
-            canvas.text(0, 0, "Окно слишком маленькое", Style::Accent);
-            canvas.text(0, 1, "q — выход", Style::Dim);
+            canvas.text(0, 0, "Window is too small", Style::Accent);
+            canvas.text(0, 1, "q to quit", Style::Dim);
         }
     }
     canvas
@@ -109,7 +109,7 @@ fn draw_title(canvas: &mut Canvas, app: &App) {
 fn draw_menu(canvas: &mut Canvas, app: &App) {
     let height = canvas.height - 2;
     let border = border_style(app, Focus::Menu);
-    canvas.frame(0, 1, MENU_WIDTH, height, "Меню", border);
+    canvas.frame(0, 1, MENU_WIDTH, height, "Menu", border);
 
     SECTIONS.iter().enumerate().for_each(|(i, section)| {
         let selected = i == app.section;
@@ -138,8 +138,8 @@ fn draw_panel(canvas: &mut Canvas, app: &App) {
 
 fn draw_hint(canvas: &mut Canvas, app: &App) {
     let hint = match app.focus {
-        Focus::Menu => "↑↓ выбор   Enter/→/Tab открыть   q выход",
-        Focus::Panel => "↑↓ выбор   Enter/пробел отметить   Esc/←/Tab назад   q выход",
+        Focus::Menu => "↑↓ move   Enter/→/Tab open   q quit",
+        Focus::Panel => "↑↓ move   Enter/Space check   Esc/←/Tab back   q quit",
     };
     canvas.text(1, canvas.height - 1, hint, Style::Dim);
 }

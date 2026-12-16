@@ -1,34 +1,40 @@
 # devhelper
 
-Консольная утилита для разработчика под Windows: один exe, свой TUI, без зависимостей.
-Переписывание [NodeCleaner](https://github.com/Gosha0740/NodeCleaner) на Rust.
+A Windows toolbox that makes a developer's life easier: one exe, a hand-made TUI, no dependencies.
+It is a Rust rewrite of [NodeCleaner](https://github.com/Gosha0740/NodeCleaner), and much more is planned.
 
-## Установка
+## Planned
 
-Скачайте `devhelper.exe` из [последнего релиза](https://github.com/Gosha0740/devhelper/releases/latest).
-Дальше программа обновляется сама: при запуске проверяет релизы, сверяет SHA-256
-и заменяет свой exe. Новая версия начинает работать со следующего запуска.
+- Clean up `node_modules` and Rust `target` folders
+- Restore your tools after a system reinstall
+- Keep installed software up to date
 
-## Команды в терминале
+## Install
 
-При первом запуске программа копирует себя в `%LOCALAPPDATA%\devhelper`, добавляет эту
-папку в пользовательский `PATH` и создаёт команды `devhelp` и `dh`. Они заработают в новом терминале.
+Download `devhelper.exe` from the [latest release](https://github.com/Gosha0740/devhelper/releases/latest) and run it.
+From then on it updates itself: on start it checks for a new release, verifies the SHA-256
+and replaces its own exe. The new version takes effect on the next start.
 
-## Управление
+## Terminal commands
 
-| Клавиши          | Действие       |
-|------------------|----------------|
-| ↑↓, j/k          | выбор          |
-| Enter, →, Tab    | открыть раздел |
-| Enter, пробел    | отметить пункт |
-| Esc, ←, Tab      | назад          |
-| q, Ctrl+C        | выход          |
+On first run the app copies itself to `%LOCALAPPDATA%\devhelper`, adds that folder to your user `PATH`
+and creates the `devhelp` and `dh` commands. They work in a new terminal.
 
-## Разработка
+## Controls
+
+| Keys              | Action       |
+|-------------------|--------------|
+| ↑↓, j/k           | move         |
+| Enter, →, Tab     | open section |
+| Enter, Space      | check item   |
+| Esc, ←, Tab       | back         |
+| q, Ctrl+C         | quit         |
+
+## Development
 
 ```powershell
 cargo run
 ```
 
-Основная ветка `dev`, `master` всегда соответствует релизам.
-Релиз: Actions → Release → Run workflow.
+`dev` is the main branch, `master` always matches the releases.
+To release: Actions → Release → Run workflow.
